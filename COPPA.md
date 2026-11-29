@@ -39,9 +39,9 @@ This is a summary for the team, not legal advice. Have a lawyer review it before
 These can't be done in code:
 
 1. **Fill in `CONTACT_EMAIL`, `OPERATOR_NAME`, `OPERATOR_ADDRESS` and `OPERATOR_PHONE`** in `.env`. COPPA's notice must give the operator's name, postal address, phone number and email.
-2. **Written information security program.** The amended Rule requires one in writing: a named person responsible for it, a yearly risk assessment, safeguards, and checks that service providers protect the data. A short document is enough for a small operator.
+2. **Written information security program:** see [SECURITY_PROGRAM.md](SECURITY_PROGRAM.md). Fill in the coordinator and access tables, then assign owners and dates to the open risks R1–R8.
 3. **Google Cloud terms.** Accept the Cloud Data Processing Addendum in the Google Cloud console, and don't turn on any Vertex AI feature that keeps prompts for other purposes.
 4. **School agreements.** Districts will usually ask you to sign their data privacy agreement (often the Student Data Privacy Consortium's National DPA). Signing one is the strongest form of school authorization.
-5. **The Chrome extension** sends editor names and emails from document history. Update its Web Store privacy disclosures to match `/privacy`.
+5. **The Chrome extension** sends editor names and emails from document history. Its Web Store disclosures are drafted in [EXTENSION_PRIVACY.md](EXTENSION_PRIVACY.md); check them against the extension's code and submit them.
 6. **Lawyer review** of `/privacy`, `/terms` and `/parents` before schools under 13 are onboarded.
 7. If the FTC or the Department of Education changes the edtech rules (the FTC chose not to write school authorization into the 2025 amendments and still relies on its earlier guidance), check this again.
