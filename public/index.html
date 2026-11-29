@@ -22,21 +22,41 @@
       <div><b>2</b><span>Students upload meeting recordings and send in document data from the Visor extension.</span></div>
       <div><b>3</b><span>Visor transcribes, identifies who said what, and writes the report.</span></div>
     </div>
-    <div class="credit credit-light"><a href="/privacy" style="color:inherit;">Privacy</a> · <a href="/terms" style="color:inherit;">Terms</a></div>
+    <div class="credit credit-light"><a href="/privacy" style="color:inherit;">Privacy</a> · <a href="/terms" style="color:inherit;">Terms</a> · <a href="/parents" style="color:inherit;">For parents</a></div>
   </div>
   <div class="auth-form">
     <div class="auth-card">
       <!-- Sign in -->
       <div id="signinForm">
         <h2>Welcome back</h2>
-        <p class="sub">Sign in with your school email.</p>
+        <p class="sub">Sign in with your email, or the username your teacher gave you.</p>
         <div id="signinError" class="form-error hidden"></div>
         <div id="googleSigninBtn" class="google-btn-mount hidden"></div>
         <div id="signinDivider" class="auth-divider"><span>or</span></div>
-        <div class="field"><label>Email</label><input id="siEmail" class="input" type="email" autocomplete="email" placeholder="you@school.org" /></div>
+        <div class="field"><label>Email or username</label><input id="siEmail" class="input" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="you@school.org" /></div>
         <div class="field"><label>Password</label><input id="siPassword" class="input" type="password" autocomplete="current-password" /></div>
         <button class="btn btn-primary btn-lg" style="width:100%;justify-content:center;" onclick="doSignin()">Sign in</button>
         <div class="auth-switch">New here? <button onclick="showAuth('signup')">Create an account</button></div>
+        <div class="auth-switch" style="margin-top:8px;">Got a setup code from your teacher? <button onclick="showAuth('setup')">Set up your account</button></div>
+      </div>
+
+      <!-- Finish a teacher-made account with a setup code -->
+      <div id="setupForm" class="hidden">
+        <h2>Set up your account</h2>
+        <p class="sub">Type the setup code your teacher gave you, then choose a password.</p>
+        <div id="setupError" class="form-error hidden"></div>
+        <div class="field"><label>Setup code</label><input id="stCode" class="input mono" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCDE-23456" maxlength="11" /></div>
+        <div class="field"><label>New password</label><input id="stPassword" class="input" type="password" autocomplete="new-password" placeholder="At least 6 characters" /></div>
+        <button class="btn btn-primary btn-lg" style="width:100%;justify-content:center;" onclick="doSetup()">Set up account</button>
+        <div class="auth-switch"><button onclick="showAuth('signin')">Back to sign in</button></div>
+      </div>
+
+      <!-- Shown instead of the sign-up form when someone is under 13 -->
+      <div id="under13Panel" class="hidden">
+        <h2>Ask your teacher</h2>
+        <p class="sub" id="under13Text">Sorry, you can’t create a Visor account yourself. Students under 13 get their account from their teacher, who will give you a setup code.</p>
+        <button class="btn btn-primary btn-lg" style="width:100%;justify-content:center;" onclick="showAuth('setup')">I have a setup code</button>
+        <div class="auth-switch"><button onclick="showAuth('signin')">Back to sign in</button></div>
       </div>
 
       <!-- Create account -->
@@ -55,6 +75,14 @@
           <div class="field"><label>Last name</label><input id="suLast" class="input" type="text" autocomplete="family-name" /></div>
         </div>
         <div class="field"><label>Password</label><input id="suPassword" class="input" type="password" autocomplete="new-password" placeholder="At least 6 characters" /></div>
+        <div class="field">
+          <label>Date of birth</label>
+          <div class="input-row" style="margin:0;">
+            <select id="suBirthMonth" class="input" aria-label="Birth month"><option value="">Month</option></select>
+            <input id="suBirthYear" class="input" type="text" inputmode="numeric" maxlength="4" placeholder="Year" aria-label="Birth year" autocomplete="off" />
+          </div>
+          <div class="hint">Only used to check your age. Visor doesn’t keep your birth date.</div>
+        </div>
         <div class="field">
           <label>School <span class="label-note">optional</span></label>
           <div id="suSchoolPicker" class="school-picker"></div>
@@ -101,7 +129,7 @@
         <button id="newProjectBtn" class="btn btn-soft btn-sm hidden" onclick="openNewProject()">+ New</button>
       </div>
       <div id="projectList"></div>
-      <div class="credit">Created by Lynx Wattson Wagle<br><a href="/privacy" style="color:inherit;">Privacy</a> · <a href="/terms" style="color:inherit;">Terms</a></div>
+      <div class="credit">Created by Lynx Wattson Wagle<br><a href="/privacy" style="color:inherit;">Privacy</a> · <a href="/terms" style="color:inherit;">Terms</a> · <a href="/parents" style="color:inherit;">For parents</a></div>
     </aside>
 
     <main class="main">

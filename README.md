@@ -8,6 +8,8 @@ See who actually did the work. Teachers create a project and add their students.
 - Recordings upload in 4 MB pieces, so files up to 60 MB work through Firebase Hosting.
 - **Gemini runs through Vertex AI** in the same project: no API key, billed on the project's normal Google Cloud billing, and covered by the spending cut-off.
 
+**Children's privacy (COPPA):** sign-up asks for age; students under 13 get accounts from their teacher (school authorization); there's a notice for parents at `/parents`, export and delete for every account, and automatic deletion after `RETENTION_DAYS`. See [COPPA.md](COPPA.md), including the steps the operator still has to take.
+
 ## Put it on Firebase
 
 You need: a Google account, a card for the Blaze plan (a class-sized app stays inside the free allowances), Node.js 22 or newer, and the Terminal app.
@@ -101,7 +103,7 @@ Then open http://localhost:3000. Put `GEMINI_API_KEY` (and `SESSION_SECRET` if y
 
 ## How it works
 
-1. **Accounts.** Sign up with email and password, or with Google. Pick Student or Teacher. Choosing a school is optional and can be changed any time in Profile settings. If someone signs in with Google using an email that already has a password account, Google has proven they own the email, so the account switches to Google sign-in only and the old password stops working.
+1. **Accounts.** Sign up with email and password, or with Google. Everyone gives a birth month and year (only the age group is kept). Under 13 can't sign up; their teacher makes the account (Members → **Create a student account**) and gives them a one-time setup code, and they sign in with a username after that. Teachers must be 18+ and agree to the school authorization before creating projects. Pick Student or Teacher. Choosing a school is optional and can be changed any time in Profile settings. If someone signs in with Google using an email that already has a password account, Google has proven they own the email, so the account switches to Google sign-in only and the old password stops working.
 2. **Teachers create projects** and add students: by name for students who picked the same school (at least 2 letters, up to 10 matches), or by full email address for anyone.
 3. **Resources tab.** Anyone in the project can add:
    - **Document data from the Visor extension.** On the extension's Overview tab, type the project code (the `#` chip, which only teachers see) under **Send to Website**. Re-sending the same document replaces the earlier report.
@@ -114,11 +116,12 @@ Then open http://localhost:3000. Put `GEMINI_API_KEY` (and `SESSION_SECRET` if y
 
 | Piece | What it does |
 |---|---|
-| Hosting | Serves `public/`. Sends `/api/**`, `/privacy` and `/terms` to the `api` function. |
+| Hosting | Serves `public/`. Sends `/api/**`, `/privacy`, `/terms` and `/parents` to the `api` function. |
 | `api` function | The Express app in `server.js`. |
 | `transcribe` function | Starts when `api` writes a job to `visor_jobs`; downloads the recording, has Gemini transcribe it, saves the result. |
 | Firestore | `visor/core` (accounts, schools, projects), `visor_resources`, `visor_analyses`, `visor_meta/session` (the cookie-signing secret, made automatically). Rules block all browser access. |
 | Cloud Storage | `audio/…` recordings. Rules block all browser access; people play recordings through the signed-in `/api` route. |
+| `purgeExpired` function | Daily: deletes data older than `RETENTION_DAYS` and paused under-13 accounts (see COPPA.md). |
 | `stopBilling` function | Optional spending cut-off; see "shut off spending at a limit". |
 | Vertex AI | Gemini: transcribes recordings (read straight from Cloud Storage) and writes the analysis. The server signs in as its own service account. |
 | Secret Manager | `GEMINI_API_KEY`, only used with `GEMINI_VIA=apikey`. |
@@ -139,7 +142,8 @@ lib/audioConvert.js  Converts a recording to a small MP3 for Gemini (ffmpeg-stat
 lib/session.js       The signed sign-in cookie (__session)
 lib/reports.js       Turns extension, Drive and older reports into one report shape
 lib/drive.js         Google Drive revisions → who added/removed what
-lib/legalPages.js    /privacy and /terms
+lib/legalPages.js    /privacy, /terms and /parents
+lib/coppa.js         Age check, school authorization, retention settings
 public/              index.html, app.js, app.css, logos
 ```
 

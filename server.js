@@ -24,6 +24,7 @@ const audioConvert = require('./lib/audioConvert');
 const { normalizeReport, buildDriveReport } = require('./lib/reports');
 const { analyzeDriveFile } = require('./lib/drive');
 const legal = require('./lib/legalPages');
+const coppa = require('./lib/coppa');
 const { sessionMiddleware, sign, verify } = require('./lib/session');
 const { IS_FIREBASE, IS_PROD } = require('./lib/platform');
 const { OAuth2Client } = require('google-auth-library');
@@ -153,8 +154,25 @@ app.use('/api/extension', (req, res, next) => {
 function currentUser(req, core) {
   return req.session?.userId ? core.users[req.session.userId] || null : null;
 }
+// Can this account use Visor? Teacher-made (school-managed) accounts are fine
+// as they are; everyone else must have answered the age question. An account
+// found to belong to a child under 13 is locked until a teacher confirms the
+// school's authorization (or it's deleted, see runRetention).
+function accountStatus(u) {
+  if (!u) return 'none';
+  if (u.locked) return 'locked';
+  if (u.managed || u.ageBand) return 'ok';
+  return 'needsAge';
+}
+// Sign the person in. `ac` in the cookie means "age check done", so most
+// requests don't need to read the account just to check that.
+function signIn(req, u) {
+  req.session.userId = u.id;
+  if (accountStatus(u) === 'ok') req.session.ac = 1; else delete req.session.ac;
+}
 function requireAuth(req, res, next) {
   if (!req.session?.userId) return res.status(401).json({ error: 'not signed in' });
+  if (!req.session.ac) return res.status(403).json({ error: 'Confirm your age before using Visor.', ageCheck: true });
   next();
 }
 const requireTeacher = ah(async (req, res, next) => {
@@ -264,8 +282,36 @@ function verifyPassword(password, user) {
 function publicUser(u, core) {
   if (!u) return null;
   const org = core ? core.orgs[u.orgId] : null;
-  return { id: u.id, email: u.email, firstName: u.firstName, lastName: u.lastName, name: `${u.firstName} ${u.lastName}`.trim(), role: u.role, orgId: u.orgId, org: publicOrg(org), avatarColor: u.avatarColor || null, tutorialSeen: !!u.tutorialSeen };
+  return { id: u.id, email: u.email || null, username: u.username || null, firstName: u.firstName, lastName: u.lastName, name: `${u.firstName} ${u.lastName}`.trim(), role: u.role, orgId: u.orgId, org: publicOrg(org), avatarColor: u.avatarColor || null, tutorialSeen: !!u.tutorialSeen, managed: !!u.managed };
 }
+// The signed-in person's own view of their account
+function selfUser(u, core) {
+  return { ...publicUser(u, core), schoolAuthOk: coppa.hasSchoolAuth(u), passwordSet: !!u.passwordHash, google: !!u.googleSub };
+}
+
+// ---- Age check (COPPA) ----
+// Everyone who signs up themselves gives a birth month and year. Only the
+// result is kept ("13-17" or "18+"), never the date. Under 13: no account, and
+// sign-up stays blocked in this browser for a day so a child can't just go back
+// and pick an earlier year. Teachers must be adults.
+const UNDER_13_MESSAGE = 'Sorry, you can’t create a Visor account yourself. Students under 13 get their account from their teacher, who will give you a setup code.';
+function checkSignupAge(req, body, role) {
+  if (req.session.ageBlock && req.session.ageBlock > Date.now()) throw new HttpError(403, UNDER_13_MESSAGE, { under13: true });
+  const age = coppa.ageFrom(body?.birthYear, body?.birthMonth);
+  if (age == null) throw new HttpError(400, 'Enter the month and year you were born.');
+  if (age < 13) {
+    req.session.ageBlock = Date.now() + coppa.AGE_BLOCK_MS;
+    throw new HttpError(403, UNDER_13_MESSAGE, { under13: true });
+  }
+  if (role === 'teacher' && age < 18) throw new HttpError(400, 'Teacher accounts are for adults. Pick Student instead.');
+  return coppa.ageBand(age);
+}
+const findByLogin = (core, id) => {
+  const key = String(id || '').trim().toLowerCase();
+  if (!key) return null;
+  return Object.values(core.users).find(u => u.email === key || (u.username && u.username === key)) || null;
+};
+const stamp = async id => repo.withCore(c => { if (c.users[id]) c.users[id].lastSeenAt = now(); }).catch(() => {});
 
 app.post('/api/auth/signup', ah(async (req, res) => {
   const { email, password, role, schoolId, schoolName } = req.body || {};
@@ -276,30 +322,36 @@ app.post('/api/auth/signup', ah(async (req, res) => {
   if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ error: 'Password needs at least 6 characters' });
   if (password.length > 200) return res.status(400).json({ error: 'That password is too long' });
   if (!['teacher', 'student'].includes(role)) return res.status(400).json({ error: 'Pick Student or Teacher' });
+  const band = checkSignupAge(req, req.body, role);
 
   const { hash, salt } = hashPassword(password); // slow on purpose; done before taking the lock
   const out = await repo.withCore(core => {
     if (Object.values(core.users).some(u => u.email === em)) throw new HttpError(409, 'That email already has an account. Sign in instead.');
     const org = resolveSchoolChoice(core, { schoolId, schoolName });
-    const user = { id: uid(), email: em, firstName, lastName, role, orgId: org ? org.id : null, passwordSalt: salt, passwordHash: hash, createdAt: now() };
+    const user = { id: uid(), email: em, firstName, lastName, role, ageBand: band, orgId: org ? org.id : null, passwordSalt: salt, passwordHash: hash, createdAt: now(), lastSeenAt: now() };
     core.users[user.id] = user;
-    return { user: publicUser(user, core), id: user.id };
+    return { user: selfUser(user, core), raw: user };
   });
-  req.session.userId = out.id;
+  signIn(req, out.raw);
   res.json({ user: out.user });
 }));
 
 app.post('/api/auth/login', ah(async (req, res) => {
   const { email, password } = req.body || {};
   const core = await repo.readCore();
-  const user = Object.values(core.users).find(u => u.email === String(email || '').trim().toLowerCase());
+  const user = findByLogin(core, email);
   if (user && !user.passwordHash && user.googleSub) return res.status(401).json({ error: 'This account uses Sign in with Google. Use the Google button instead.' });
-  if (!user || typeof password !== 'string' || password.length > 200 || !verifyPassword(password, user)) return res.status(401).json({ error: 'Wrong email or password' });
-  req.session.userId = user.id;
-  res.json({ user: publicUser(user, core) });
+  if (user && user.managed && !user.passwordHash) return res.status(401).json({ error: 'This account isn’t set up yet. Use the setup code from your teacher.' });
+  if (!user || typeof password !== 'string' || password.length > 200 || !verifyPassword(password, user)) return res.status(401).json({ error: 'Wrong email, username or password' });
+  if (user.locked) return res.status(403).json({ error: LOCKED_MESSAGE });
+  signIn(req, user);
+  await stamp(user.id);
+  res.json({ user: selfUser(user, core) });
 }));
 
 app.post('/api/auth/logout', (req, res) => { req.session = null; res.json({ ok: true }); });
+
+const LOCKED_MESSAGE = 'This account is paused because its owner is under 13. Your teacher can turn it back on from the project’s Members tab after confirming your school’s permission.';
 
 // Sign in with Google: verify the credential, then either sign the existing
 // account in or, for a first-time email, ask the frontend to finish signup
@@ -311,6 +363,7 @@ app.post('/api/auth/google', ah(async (req, res) => {
   if (!user) {
     return res.status(200).json({ needsSignup: true, email: g.email, firstName: g.firstName, lastName: g.lastName });
   }
+  if (user.locked) return res.status(403).json({ error: LOCKED_MESSAGE });
   if (!user.googleSub) {
     // An existing password account signing in with Google for the first time.
     // Google has just proved who owns this email; the password was set without
@@ -322,8 +375,9 @@ app.post('/api/auth/google', ah(async (req, res) => {
       return u;
     });
   }
-  req.session.userId = user.id;
-  res.json({ user: publicUser(user, core) });
+  signIn(req, user);
+  await stamp(user.id);
+  res.json({ user: selfUser(user, core) });
 }));
 
 // Finishes account creation for a Google sign-in that had no existing account.
@@ -331,18 +385,20 @@ app.post('/api/auth/google/signup', ah(async (req, res) => {
   const { credential, role, schoolId, schoolName } = req.body || {};
   const g = await verifyGoogleCredential(credential);
   if (!['teacher', 'student'].includes(role)) return res.status(400).json({ error: 'Pick Student or Teacher' });
+  const band = checkSignupAge(req, req.body, role);
   const out = await repo.withCore(core => {
     let user = Object.values(core.users).find(u => u.email === g.email);
     if (user) { // account was created meanwhile (double submit, race with another tab)
+      if (user.locked) throw new HttpError(403, LOCKED_MESSAGE);
       if (!user.googleSub) { user.googleSub = g.sub; delete user.passwordHash; delete user.passwordSalt; }
-      return { user: publicUser(user, core), id: user.id };
+      return { user: selfUser(user, core), raw: user };
     }
     const org = resolveSchoolChoice(core, { schoolId, schoolName });
-    user = { id: uid(), email: g.email, firstName: cleanText(g.firstName, NAME_MAX) || 'Student', lastName: cleanText(g.lastName, NAME_MAX), role, orgId: org ? org.id : null, googleSub: g.sub, createdAt: now() };
+    user = { id: uid(), email: g.email, firstName: cleanText(g.firstName, NAME_MAX) || 'Student', lastName: cleanText(g.lastName, NAME_MAX), role, ageBand: band, orgId: org ? org.id : null, googleSub: g.sub, createdAt: now(), lastSeenAt: now() };
     core.users[user.id] = user;
-    return { user: publicUser(user, core), id: user.id };
+    return { user: selfUser(user, core), raw: user };
   });
-  req.session.userId = out.id;
+  signIn(req, out.raw);
   res.json({ user: out.user });
 }));
 
@@ -350,7 +406,88 @@ app.get('/api/me', ah(async (req, res) => {
   const core = await repo.readCore();
   const u = currentUser(req, core);
   if (!u) return res.json({ signedIn: false });
-  res.json({ signedIn: true, user: publicUser(u, core), geminiReady: geminiReady() });
+  const status = accountStatus(u);
+  if (status === 'locked') { req.session = null; return res.json({ signedIn: false, locked: true, message: LOCKED_MESSAGE }); }
+  if (status === 'ok') req.session.ac = 1;
+  res.json({ signedIn: true, needsAgeCheck: status === 'needsAge', user: selfUser(u, core), geminiReady: geminiReady() });
+}));
+
+// Accounts made before the age question existed answer it once on their next visit.
+app.post('/api/me/age', ah(async (req, res) => {
+  if (!req.session?.userId) return res.status(401).json({ error: 'not signed in' });
+  const age = coppa.ageFrom(req.body?.birthYear, req.body?.birthMonth);
+  if (age == null) return res.status(400).json({ error: 'Enter the month and year you were born.' });
+  const out = await repo.withCore(core => {
+    const u = currentUser(req, core);
+    if (!u) throw new HttpError(401, 'not signed in');
+    if (accountStatus(u) !== 'needsAge') return { user: u };
+    if (age < 13) {
+      // A child under 13 made this account without school or parent consent.
+      // Pause it now; a teacher can confirm school authorization, otherwise it's deleted.
+      u.locked = { reason: 'under13', at: now() };
+      return { locked: true };
+    }
+    u.ageBand = coppa.ageBand(age);
+    let roleChanged = false;
+    if (u.role === 'teacher' && age < 18) { u.role = 'student'; roleChanged = true; }
+    return { user: u, roleChanged };
+  });
+  if (out.locked) {
+    req.session = { ageBlock: Date.now() + coppa.AGE_BLOCK_MS };
+    return res.status(403).json({ error: LOCKED_MESSAGE, locked: true });
+  }
+  signIn(req, out.user);
+  const core = await repo.readCore();
+  res.json({ user: selfUser(core.users[out.user.id], core), roleChanged: !!out.roleChanged });
+}));
+
+// A teacher agrees to the school authorization (see lib/coppa.js) before
+// creating projects or student accounts.
+app.get('/api/school-authorization', (req, res) => res.json({ version: coppa.SCHOOL_AUTH_VERSION, text: coppa.SCHOOL_AUTH_TEXT }));
+app.post('/api/me/school-authorization', requireAuth, requireTeacher, ah(async (req, res) => {
+  if (req.body?.agree !== true || req.body?.version !== coppa.SCHOOL_AUTH_VERSION) return res.status(400).json({ error: 'Tick the box to agree first.' });
+  const user = await repo.withCore(core => {
+    const u = currentUser(req, core);
+    u.schoolAuth = { version: coppa.SCHOOL_AUTH_VERSION, at: now(), orgId: u.orgId || null };
+    return selfUser(u, core);
+  });
+  res.json({ user });
+}));
+
+// Everything Visor keeps about the signed-in person, as a file (also how a
+// parent reviews their child's information).
+app.get('/api/me/export', requireAuth, ah(async (req, res) => {
+  const core = await repo.readCore();
+  const u = currentUser(req, core);
+  if (!u) return res.status(401).json({ error: 'not signed in' });
+  sendExport(res, await exportAccount(core, u));
+}));
+
+// Delete your own account. Teachers' projects (and everything in them) go too.
+app.delete('/api/me', requireAuth, ah(async (req, res) => {
+  if (req.body?.confirm !== 'DELETE') return res.status(400).json({ error: 'Type DELETE to confirm.' });
+  await deleteAccount(req.session.userId);
+  req.session = null;
+  res.json({ ok: true });
+}));
+
+// Finish setting up a school-managed account with the one-time code the teacher gave.
+app.post('/api/auth/setup', ah(async (req, res) => {
+  const { code, password } = req.body || {};
+  if (coppa.normalizeCode(code).length !== 10) return res.status(400).json({ error: 'Type the 10-character setup code from your teacher.' });
+  if (typeof password !== 'string' || password.length < 6) return res.status(400).json({ error: 'Password needs at least 6 characters' });
+  if (password.length > 200) return res.status(400).json({ error: 'That password is too long' });
+  const { hash, salt } = hashPassword(password);
+  const want = coppa.hashCode(code);
+  const out = await repo.withCore(core => {
+    const u = Object.values(core.users).find(x => x.setup && x.setup.hash === want);
+    if (!u || u.setup.expiresAt < now()) throw new HttpError(400, 'That setup code isn’t right or has expired. Ask your teacher for a new one.');
+    delete u.setup;
+    u.passwordHash = hash; u.passwordSalt = salt; u.lastSeenAt = now();
+    return { user: selfUser(u, core), raw: u };
+  });
+  signIn(req, out.raw);
+  res.json({ user: out.user });
 }));
 
 // Profile settings: name, avatar color, school, tutorial flag.
@@ -392,9 +529,12 @@ app.get('/api/school/students', requireAuth, requireTeacher, ah(async (req, res)
   const core = await repo.readCore();
   const me = currentUser(req, core);
   const q = String(req.query.q || '').toLowerCase().trim();
-  const students = Object.values(core.users).filter(u => u.role === 'student');
+  // School-managed (under-13) accounts have no email, and only teachers at the
+  // same school, or the teacher who made them, can find them. Paused accounts can't be added.
+  const students = Object.values(core.users).filter(u => u.role === 'student' && !u.locked && accountStatus(u) !== 'none' &&
+    (!u.managed || u.createdBy === me.id || (me.orgId && u.orgId === me.orgId)));
   const found = new Map();
-  const exact = students.find(u => u.email === q);
+  const exact = q.includes('@') && students.find(u => u.email === q);
   if (exact) found.set(exact.id, exact);
   // Name search within the school: 2+ letters, names only (not emails), at most 10 results
   if (me.orgId && q.replace(/[^\p{L}\p{N}]/gu, '').length >= 2 && !q.includes('@')) {
@@ -405,6 +545,157 @@ app.get('/api/school/students', requireAuth, requireTeacher, ah(async (req, res)
   }
   res.json([...found.values()].map(u => publicUser(u, core)).sort((a, b) => a.name.localeCompare(b.name)));
 }));
+
+// ---- School-managed student accounts (students under 13) ----
+// A teacher who has agreed to the school authorization can make an account for
+// a student. It has no email address: Visor makes a username, and the teacher
+// hands the student a one-time setup code to choose a password.
+
+function requireSchoolAuth(me) {
+  if (!coppa.hasSchoolAuth(me)) throw new HttpError(403, 'Agree to the school authorization first.', { needsSchoolAuth: true });
+}
+// Can this teacher look after this student's account (new setup code, export, delete)?
+function canManageStudent(core, me, s) {
+  if (!me || me.role !== 'teacher' || !s || s.role !== 'student' || !(s.managed || s.locked)) return false;
+  if (s.createdBy === me.id) return true;
+  if (me.orgId && s.orgId === me.orgId) return true;
+  return Object.values(core.projects).some(p => p.teacherId === me.id && p.studentIds.includes(s.id));
+}
+function managedStudentFor(req, core) {
+  const me = currentUser(req, core);
+  const s = own(core.users, req.params.userId);
+  if (!canManageStudent(core, me, s)) throw new HttpError(404, 'student not found');
+  return { me, s };
+}
+function newUsername(core, first, last) {
+  const base = (slug(first).replace(/-/g, '').slice(0, 12) || 'student') + '.' + (slug(last).replace(/-/g, '').slice(0, 1) || 'x');
+  const taken = new Set(Object.values(core.users).map(u => u.username).filter(Boolean));
+  let name;
+  do { name = base + crypto.randomInt(1000, 10000); } while (taken.has(name));
+  return name;
+}
+function giveSetupCode(u) {
+  const code = coppa.newSetupCode();
+  u.setup = { hash: coppa.hashCode(code), expiresAt: new Date(Date.now() + coppa.SETUP_CODE_DAYS * coppa.DAY).toISOString() };
+  return code;
+}
+
+// A new setup code (also how a forgotten password is reset). The old password stops working.
+app.post('/api/students/:userId/setup-code', requireAuth, requireTeacher, ah(async (req, res) => {
+  const out = await repo.withCore(core => {
+    const { me, s } = managedStudentFor(req, core);
+    requireSchoolAuth(me);
+    if (!s.managed) throw new HttpError(400, 'Turn this account back on first.');
+    delete s.passwordHash; delete s.passwordSalt;
+    return { code: giveSetupCode(s), username: s.username, expiresAt: s.setup.expiresAt };
+  });
+  res.json(out);
+}));
+
+// A paused account (its owner turned out to be under 13) becomes school-managed.
+app.post('/api/students/:userId/school-managed', requireAuth, requireTeacher, ah(async (req, res) => {
+  const user = await repo.withCore(core => {
+    const { me, s } = managedStudentFor(req, core);
+    requireSchoolAuth(me);
+    s.managed = true;
+    s.consent = { basis: 'school', by: me.id, at: now(), version: coppa.SCHOOL_AUTH_VERSION };
+    s.createdBy = s.createdBy || me.id;
+    delete s.locked;
+    return publicUser(s, core);
+  });
+  res.json({ user });
+}));
+
+// What Visor keeps about a student, for a parent's review request.
+app.get('/api/students/:userId/export', requireAuth, requireTeacher, ah(async (req, res) => {
+  const core = await repo.readCore();
+  const { s } = managedStudentFor(req, core);
+  sendExport(res, await exportAccount(core, s));
+}));
+
+// Delete a student's account and what they added (for a parent's deletion request).
+app.delete('/api/students/:userId', requireAuth, requireTeacher, ah(async (req, res) => {
+  const core = await repo.readCore();
+  const { s } = managedStudentFor(req, core);
+  await deleteAccount(s.id);
+  res.json({ ok: true });
+}));
+
+// ---- Exporting and deleting an account ----
+
+function sendExport(res, data) {
+  const who = slug(`${data.account.firstName} ${data.account.lastName}`) || 'account';
+  res.setHeader('Content-Disposition', `attachment; filename="visor-${who}.json"`);
+  res.type('application/json').send(JSON.stringify(data, null, 2));
+}
+
+async function exportAccount(core, u) {
+  const org = own(core.orgs, u.orgId);
+  const out = {
+    exportedAt: now(),
+    note: 'Everything Visor keeps about this person. Passwords are never stored, only a one-way hash, which is left out here.',
+    account: {
+      id: u.id, firstName: u.firstName, lastName: u.lastName, email: u.email || null, username: u.username || null,
+      role: u.role, school: org ? org.name : null, ageGroup: u.managed ? 'under 13 (school-managed)' : (u.ageBand || null),
+      signsInWithGoogle: !!u.googleSub, iconColor: u.avatarColor || null, createdAt: u.createdAt, lastSignIn: u.lastSeenAt || null,
+      schoolConsent: u.consent || null
+    },
+    projects: []
+  };
+  for (const p of Object.values(core.projects)) {
+    const isTeacher = p.teacherId === u.id;
+    if (!isTeacher && !p.studentIds.includes(u.id)) continue;
+    const resources = await repo.listResources(p.id);
+    const fullName = `${u.firstName} ${u.lastName}`.trim().toLowerCase();
+    out.projects.push({
+      name: p.name, role: isTeacher ? 'teacher' : 'student', teacher: core.users[p.teacherId] ? `${core.users[p.teacherId].firstName} ${core.users[p.teacherId].lastName}` : null,
+      addedByThisPerson: resources.filter(r => r.uploadedBy === u.id).map(publicResource),
+      spokenInRecordings: resources.filter(r => r.type === 'audio').flatMap(r => {
+        const labels = (r.audio.speakers || []).filter(sp => sp.assignedUserId === u.id || String(sp.assignedName || '').toLowerCase() === fullName).map(sp => sp.label);
+        return labels.length ? [{ recording: r.title, uploadedAt: r.uploadedAt, lines: (r.audio.lines || []).filter(l => labels.includes(l.speaker)).map(l => ({ t: l.t, text: l.text })) }] : [];
+      })
+    });
+  }
+  return out;
+}
+
+// Removes every recording and report in a project, then the project data itself.
+async function deleteProjectContents(projectId) {
+  for (const r of await repo.listResources(projectId)) if (r.type === 'audio') await audioStorage.deleteAudio(r.audio);
+  await repo.deleteProjectData(projectId);
+}
+
+// Deletes an account: the projects it teaches (with everything in them), the
+// recordings and reports it added to other projects, and its voice labels.
+async function deleteAccount(userId) {
+  const core = await repo.readCore();
+  const u = own(core.users, userId);
+  if (!u) return;
+  const owned = Object.values(core.projects).filter(p => p.teacherId === userId);
+  const member = Object.values(core.projects).filter(p => p.studentIds.includes(userId));
+  for (const p of owned) await deleteProjectContents(p.id);
+  for (const p of member) {
+    for (const r of await repo.listResources(p.id)) {
+      if (r.uploadedBy === userId) {
+        if (r.type === 'audio') await audioStorage.deleteAudio(r.audio);
+        await repo.deleteResource(r.id);
+      } else if (r.type === 'audio' && (r.audio.speakers || []).some(sp => sp.assignedUserId === userId)) {
+        // Their voice stays in the group's recording, but it's no longer linked to their name.
+        await repo.updateResource(r.id, x => {
+          for (const sp of x.audio.speakers || []) if (sp.assignedUserId === userId) { sp.assignedName = null; sp.assignedUserId = null; }
+          if (x.audio.status === 'ready') x.audio.status = 'identify';
+        });
+      }
+    }
+  }
+  await repo.withCore(c => {
+    for (const p of owned) delete c.projects[p.id];
+    for (const p of Object.values(c.projects)) p.studentIds = p.studentIds.filter(id => id !== userId);
+    const orgId = c.users[userId]?.orgId;
+    delete c.users[userId];
+    dropSchoolIfEmpty(c, orgId);
+  });
+}
 
 // ═══════════════════════════════════════════════════════════════
 // SECTION 5 — GEMINI
@@ -657,9 +948,19 @@ async function projectResources(project) {
 
 function publicProject(core, project, me, { resources, resourceCount } = {}) {
   const isTeacher = project.teacherId === me.id;
+  // Students see each other's names, not their email addresses or usernames.
+  // The teacher also sees which accounts are paused or still need setting up.
+  const student = id => {
+    const u = core.users[id];
+    if (!u) return null;
+    const pu = publicUser(u);
+    if (isTeacher) return { ...pu, locked: !!u.locked, setupPending: !!(u.managed && !u.passwordHash) };
+    if (id !== me.id) { pu.email = null; pu.username = null; }
+    return pu;
+  };
   const out = {
     id: project.id, name: project.name, code: isTeacher ? project.code : undefined,
-    teacher: publicUser(core.users[project.teacherId]), students: project.studentIds.map(id => publicUser(core.users[id])).filter(Boolean),
+    teacher: publicUser(core.users[project.teacherId]), students: project.studentIds.map(student).filter(Boolean),
     showAnalysis: !!project.showAnalysis, isTeacher, createdAt: project.createdAt,
     hasAnalysis: !!project.lastAnalyzedAt, lastAnalyzedAt: project.lastAnalyzedAt || null,
     resourceCount: resources ? resources.length : (resourceCount || 0)
@@ -688,6 +989,7 @@ app.post('/api/projects', requireAuth, requireTeacher, ah(async (req, res) => {
   if (!name) return res.status(400).json({ error: 'Give the project a name' });
   const out = await repo.withCore(core => {
     const me = currentUser(req, core);
+    requireSchoolAuth(me);
     const project = { id: uid(), name, orgId: me.orgId, teacherId: me.id, studentIds: [], code: newProjectCode(core), showAnalysis: false, createdAt: now() };
     core.projects[project.id] = project;
     return publicProject(core, project, me, { resources: [] });
@@ -717,8 +1019,7 @@ app.delete('/api/projects/:id', requireAuth, ah(async (req, res) => {
   const core = await repo.readCore();
   const got = projectFor(req, core);
   if (!got.isTeacher) return res.status(403).json({ error: 'only the teacher can delete a project' });
-  for (const r of await repo.listResources(got.project.id)) if (r.type === 'audio') await audioStorage.deleteAudio(r.audio);
-  await repo.deleteProjectData(got.project.id);
+  await deleteProjectContents(got.project.id);
   await repo.withCore(c => { delete c.projects[got.project.id]; });
   res.json({ ok: true });
 }));
@@ -730,10 +1031,33 @@ app.post('/api/projects/:id/students', requireAuth, ah(async (req, res) => {
     if (!got.isTeacher) throw new HttpError(403, 'only the teacher can add students');
     const student = core.users[req.body?.userId];
     if (!student || student.role !== 'student') throw new HttpError(404, 'student not found');
+    if (student.locked) throw new HttpError(400, 'That account is paused. It can’t be added until it’s turned back on.');
+    if (student.managed && !canManageStudent(core, got.me, student) && student.orgId !== got.me.orgId) throw new HttpError(404, 'student not found');
     if (!got.project.studentIds.includes(student.id)) got.project.studentIds.push(student.id);
     return { core, got };
   });
   res.json({ project: await fullProject(core, got.project, got.me) });
+}));
+
+// Make a school-managed account for a student under 13 and add them to this project.
+app.post('/api/projects/:id/students/new', requireAuth, ah(async (req, res) => {
+  const firstName = cleanText(req.body?.firstName, NAME_MAX), lastName = cleanText(req.body?.lastName, NAME_MAX);
+  if (!firstName || !lastName) return res.status(400).json({ error: 'Enter the student’s first and last name' });
+  const { core, got, created } = await repo.withCore(core => {
+    const got = projectFor(req, core);
+    if (!got.isTeacher) throw new HttpError(403, 'only the teacher can add students');
+    requireSchoolAuth(got.me);
+    const s = {
+      id: uid(), role: 'student', managed: true, firstName, lastName, username: newUsername(core, firstName, lastName),
+      orgId: got.me.orgId || null, createdBy: got.me.id, createdAt: now(),
+      consent: { basis: 'school', by: got.me.id, at: now(), version: coppa.SCHOOL_AUTH_VERSION }
+    };
+    const code = giveSetupCode(s);
+    core.users[s.id] = s;
+    got.project.studentIds.push(s.id);
+    return { core, got, created: { id: s.id, name: `${firstName} ${lastName}`, username: s.username, code, expiresAt: s.setup.expiresAt } };
+  });
+  res.json({ project: await fullProject(core, got.project, got.me), created });
 }));
 
 app.delete('/api/projects/:id/students/:userId', requireAuth, ah(async (req, res) => {
@@ -1185,6 +1509,40 @@ app.get('/api/projects/:id/analysis', requireAuth, ah(async (req, res) => {
 // Privacy policy and terms (linked from Google's sign-in screen, so they must stay at these URLs)
 app.get('/privacy', (req, res) => res.type('html').send(legal.privacy()));
 app.get('/terms', (req, res) => res.type('html').send(legal.terms()));
+app.get('/parents', (req, res) => res.type('html').send(legal.parents()));
+
+// ---- Data retention (COPPA requires keeping children's data only as long as needed) ----
+// Runs once a day (the purgeExpired function on Firebase; a timer on your computer):
+//   • recordings and document reports older than RETENTION_DAYS are deleted
+//   • analysis reports older than RETENTION_DAYS are deleted
+//   • school-managed accounts nobody has signed in to for RETENTION_DAYS are deleted
+//   • paused under-13 accounts no teacher turned back on within LOCKED_GRACE_DAYS are deleted
+async function runRetention(nowMs = Date.now()) {
+  const cutoff = new Date(nowMs - coppa.RETENTION_DAYS * coppa.DAY).toISOString();
+  const lockedCutoff = new Date(nowMs - coppa.LOCKED_GRACE_DAYS * coppa.DAY).toISOString();
+  const done = { resources: 0, analyses: 0, accounts: 0 };
+  const core = await repo.readCore();
+  for (const p of Object.values(core.projects)) {
+    for (const r of await repo.listResources(p.id)) {
+      if (!r.uploadedAt || r.uploadedAt >= cutoff) continue;
+      if (r.type === 'audio') await audioStorage.deleteAudio(r.audio);
+      await repo.deleteResource(r.id);
+      done.resources++;
+    }
+    if (p.lastAnalyzedAt && p.lastAnalyzedAt < cutoff) {
+      await repo.deleteAnalysis(p.id);
+      await repo.withCore(c => { if (c.projects[p.id]) delete c.projects[p.id].lastAnalyzedAt; });
+      done.analyses++;
+    }
+  }
+  for (const u of Object.values(core.users)) {
+    const stale = u.managed && (u.lastSeenAt || u.createdAt) < cutoff;
+    const lockedTooLong = u.locked && u.locked.at < lockedCutoff;
+    if (stale || lockedTooLong) { await deleteAccount(u.id); done.accounts++; }
+  }
+  console.log(`retention: deleted ${done.resources} resources, ${done.analyses} analyses, ${done.accounts} accounts (keeping ${coppa.RETENTION_DAYS} days)`);
+  return done;
+}
 
 if (process.env.VISOR_DEV_LOGIN === '1' && !IS_PROD) {
   // DEV ONLY: fake sign-in without a password. Never enabled in production.
@@ -1223,6 +1581,9 @@ async function boot() {
   for (const p of Object.values(core.projects)) {
     for (const r of await repo.listResources(p.id)) if (r.type === 'audio' && r.audio.status === 'transcribing') await startTranscription(r.id);
   }
+  const retention = () => runRetention().catch(err => console.error('retention error:', err));
+  retention();
+  setInterval(retention, coppa.DAY).unref();
 }
 
 // `npm start` runs this file directly. On Firebase, index.js loads it instead.
@@ -1235,3 +1596,4 @@ if (require.main === module) {
 
 module.exports = app;
 module.exports.runTranscriptionJob = runTranscriptionJob;
+module.exports.runRetention = runRetention;

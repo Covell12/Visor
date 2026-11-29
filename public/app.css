@@ -453,3 +453,9 @@ audio { width: 100%; margin-bottom: 14px; }
 .hb-warn { color: #B8741A; }
 
 @media (max-width: 640px) { .dv-tabs .tab { padding: 10px 8px; font-size: 14px; } }
+
+/* COPPA: setup codes and agreements */
+.code-box { background: var(--bg, #f4f7fa); border: 1.5px dashed var(--line); border-radius: var(--r); padding: 10px 14px; margin-top: 4px; font-size: 17px; font-weight: 700; user-select: all; word-break: break-all; }
+.check-line { display: flex; align-items: flex-start; gap: 10px; font-weight: 600; font-size: 14px; cursor: pointer; }
+.check-line input { margin-top: 3px; width: 16px; height: 16px; }
+select.input { appearance: auto; }

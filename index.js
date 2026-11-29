@@ -8,6 +8,7 @@
 //                recording, converts it to a small MP3 (ffmpeg), has Gemini
 //                transcribe it, saves the result. One recording per instance
 //                at a time (each needs ~300 MB of memory).
+//   purgeExpired — once a day, deletes data past the retention period.
 //
 // On your computer, `npm start` runs server.js directly and this file isn't used.
 
@@ -44,6 +45,18 @@ exports.transcribe = onDocumentCreated(
       await event.data?.ref.delete().catch(() => {});
     }
   }
+);
+
+// ── Data retention ──────────────────────────────────────────────────────
+// Once a day, deletes recordings, reports and analyses older than RETENTION_DAYS
+// (365 unless set in .env), school-managed student accounts nobody has used for
+// that long, and paused under-13 accounts no teacher turned back on. This is the
+// retention policy promised in the privacy policy, as COPPA requires.
+const { onSchedule } = require('firebase-functions/v2/scheduler');
+
+exports.purgeExpired = onSchedule(
+  { schedule: 'every day 03:17', timeZone: 'America/Chicago', memory: '512MiB', timeoutSeconds: 540, maxInstances: 1, retryCount: 1 },
+  async () => { await app.runRetention(); }
 );
 
 // ── Spending cut-off ────────────────────────────────────────────────────

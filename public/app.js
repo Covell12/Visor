@@ -35,7 +35,11 @@ async function api(path, { method = 'GET', body } = {}) {
   const r = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined });
   let data = {};
   try { data = await r.json(); } catch {}
-  if (!r.ok) { const e = new Error(data.error || `Request failed (${r.status})`); e.status = r.status; e.data = data; throw e; }
+  if (!r.ok) {
+    const e = new Error(data.error || `Request failed (${r.status})`); e.status = r.status; e.data = data;
+    if (data.ageCheck && me) setTimeout(openAgeCheck, 0);
+    throw e;
+  }
   return data;
 }
 
@@ -121,7 +125,9 @@ function showAuth(which) {
   $('authView').classList.remove('hidden'); $('appView').classList.add('hidden');
   $('signinForm').classList.toggle('hidden', which !== 'signin');
   $('signupForm').classList.toggle('hidden', which !== 'signup');
-  $('signinError').classList.add('hidden'); $('signupError').classList.add('hidden');
+  $('setupForm').classList.toggle('hidden', which !== 'setup');
+  $('under13Panel').classList.toggle('hidden', which !== 'under13');
+  $('signinError').classList.add('hidden'); $('signupError').classList.add('hidden'); $('setupError').classList.add('hidden');
   if (which !== 'signup') exitGoogleSignupMode();
 }
 
@@ -146,7 +152,7 @@ async function onGoogleCredential(resp) {
       enterGoogleSignupMode(resp.credential, r);
       return;
     }
-    me = r.user; enterApp();
+    me = r.user; afterSignIn();
   } catch (e) {
     formError($('signinForm').classList.contains('hidden') ? 'signupError' : 'signinError', e.message);
   }
@@ -225,31 +231,111 @@ function schoolChoice(id) {
 
 async function doSignup() {
   formError('signupError', '');
+  const birth = { birthMonth: Number($('suBirthMonth').value), birthYear: Number($('suBirthYear').value.trim()) };
+  if (!birth.birthMonth || !/^\d{4}$/.test($('suBirthYear').value.trim())) return formError('signupError', 'Enter the month and year you were born.');
   if (!selectedRole) return formError('signupError', 'Pick Student or Teacher.');
   try {
     let r;
     if (googlePending) {
-      r = await api('/api/auth/google/signup', { method: 'POST', body: { credential: googlePending.credential, role: selectedRole, ...schoolChoice('suSchoolPicker') } });
+      r = await api('/api/auth/google/signup', { method: 'POST', body: { credential: googlePending.credential, role: selectedRole, ...birth, ...schoolChoice('suSchoolPicker') } });
     } else {
-      const body = { email: $('suEmail').value.trim(), firstName: $('suFirst').value.trim(), lastName: $('suLast').value.trim(), password: $('suPassword').value, role: selectedRole, ...schoolChoice('suSchoolPicker') };
+      const body = { email: $('suEmail').value.trim(), firstName: $('suFirst').value.trim(), lastName: $('suLast').value.trim(), password: $('suPassword').value, role: selectedRole, ...birth, ...schoolChoice('suSchoolPicker') };
       r = await api('/api/auth/signup', { method: 'POST', body });
     }
     me = r.user; googlePending = null; enterApp();
   } catch (e) {
+    if (e.data?.under13) return showUnder13(e.message);
     formError('signupError', e.message);
   }
+}
+// Under 13: clear what was typed (nothing was saved) and explain what to do instead.
+function showUnder13(msg) {
+  ['suEmail', 'suFirst', 'suLast', 'suPassword', 'suBirthYear'].forEach(id => { $(id).value = ''; });
+  $('suBirthMonth').value = '';
+  exitGoogleSignupMode();
+  if (msg) $('under13Text').textContent = msg;
+  showAuth('under13');
+}
+function fillMonths(sel) {
+  const names = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  sel.innerHTML = '<option value="">Month</option>' + names.map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
+}
+async function doSetup() {
+  formError('setupError', '');
+  try {
+    const r = await api('/api/auth/setup', { method: 'POST', body: { code: $('stCode').value, password: $('stPassword').value } });
+    me = r.user; enterApp({ skipTutorial: true });
+    openModal({ title: 'You’re all set', body: `<p style="margin-top:0;">Next time, sign in with this username and the password you just chose:</p><div class="code-box mono">${esc(me.username)}</div><p class="muted small">Write it down somewhere safe.</p>`, footer: `<button class="btn btn-primary" onclick="closeModal()">Got it</button>`,
+      onClose: () => { if (!me.tutorialSeen) setTimeout(openTutorial, 200); } });
+  } catch (e) { formError('setupError', e.message); }
+}
+
+/* ---- age check for accounts made before Visor asked ---- */
+function openAgeCheck() {
+  if ($('ageMonth')) return;
+  openModal({ title: 'One quick question', sub: 'Visor now asks everyone for their age. Your birth date isn’t saved.', closable: false, body: `
+    <div class="field"><label>Date of birth</label><div class="input-row" style="margin:0;">
+      <select id="ageMonth" class="input" aria-label="Birth month"></select>
+      <input id="ageYear" class="input" type="text" inputmode="numeric" maxlength="4" placeholder="Year" aria-label="Birth year" autocomplete="off" />
+    </div></div>
+    <div id="ageErr" class="form-error hidden"></div>`,
+    footer: `<button class="btn btn-ghost" onclick="closeModal();signOut()">Sign out</button><button class="btn btn-primary" onclick="submitAgeCheck()">Continue</button>` });
+  fillMonths($('ageMonth'));
+}
+async function submitAgeCheck() {
+  const birthMonth = Number($('ageMonth').value), y = $('ageYear').value.trim();
+  if (!birthMonth || !/^\d{4}$/.test(y)) { $('ageErr').textContent = 'Enter the month and year you were born.'; $('ageErr').classList.remove('hidden'); return; }
+  try {
+    const r = await api('/api/me/age', { method: 'POST', body: { birthMonth, birthYear: Number(y) } });
+    me = r.user; closeModal(); enterApp();
+    if (r.roleChanged) toast('Teacher accounts are for adults, so yours is now a student account.');
+  } catch (e) {
+    if (e.data?.locked) { closeModal(); me = null; project = null; showAuth('signin'); formError('signinError', e.message); return; }
+    $('ageErr').textContent = e.message; $('ageErr').classList.remove('hidden');
+  }
+}
+
+/* ---- school authorization (teachers, before projects or student accounts) ---- */
+async function ensureSchoolAuth() {
+  if (me.schoolAuthOk) return true;
+  let info;
+  try { info = await api('/api/school-authorization'); } catch (e) { toast(e.message, 'err'); return false; }
+  return new Promise(resolve => {
+    openModal({ title: 'Before you add students', sub: 'Some of your students may be under 13. U.S. law (COPPA) lets a school agree to classroom tools in place of parents. Please confirm:', wide: true, body: `
+      <ul style="margin-top:0;padding-left:20px;line-height:1.6;">${info.text.map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+      <p class="small muted">Send parents the notice at <a href="/parents" target="_blank" rel="noopener">${esc(location.origin)}/parents</a>. Details are in the <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>
+      <label class="check-line"><input type="checkbox" id="saAgree" /> I confirm all of the above.</label>
+      <div id="saErr" class="form-error hidden" style="margin-top:12px;"></div>`,
+      footer: `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" id="saOk">Agree and continue</button>`,
+      onClose: () => resolve(false) });
+    $('saOk').onclick = async () => {
+      if (!$('saAgree').checked) { $('saErr').textContent = 'Tick the box to agree first.'; $('saErr').classList.remove('hidden'); return; }
+      try {
+        const r = await api('/api/me/school-authorization', { method: 'POST', body: { agree: true, version: info.version } });
+        me = r.user; modalOnClose = null; closeModal(); resolve(true);
+      } catch (e) { $('saErr').textContent = e.message; $('saErr').classList.remove('hidden'); }
+    };
+  });
 }
 async function doSignin() {
   formError('signinError', '');
   try {
     const r = await api('/api/auth/login', { method: 'POST', body: { email: $('siEmail').value.trim(), password: $('siPassword').value } });
-    me = r.user; enterApp();
+    me = r.user; afterSignIn();
   } catch (e) { formError('signinError', e.message); }
+}
+// Accounts from before the age question answer it first.
+async function afterSignIn() {
+  const r = await api('/api/me').catch(() => null);
+  if (r?.signedIn && r.needsAgeCheck) { me = r.user; openAgeCheck(); return; }
+  if (r?.signedIn) me = r.user;
+  enterApp();
 }
 async function signOut() { await api('/api/auth/logout', { method: 'POST' }); me = null; project = null; showAuth('signin'); }
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (!$('signinForm').classList.contains('hidden') && $('signinForm').contains(document.activeElement)) doSignin();
+  else if (!$('setupForm').classList.contains('hidden') && $('setupForm').contains(document.activeElement)) doSetup();
   else if (!$('signupForm').classList.contains('hidden') && $('signupForm').contains(document.activeElement)) doSignup();
 });
 
@@ -258,21 +344,23 @@ async function boot() {
   try {
     await configReady;
     const r = await api('/api/me');
-    if (r.signedIn) { me = r.user; if (!r.geminiReady) toast('No Gemini key on the server yet. Transcription and analysis will fail until it is set.', 'err'); enterApp(); }
-    else showAuth('signin');
+    if (r.signedIn && r.needsAgeCheck) { me = r.user; showAuth('signin'); openAgeCheck(); }
+    else if (r.signedIn) { me = r.user; if (!r.geminiReady) toast('No Gemini key on the server yet. Transcription and analysis will fail until it is set.', 'err'); enterApp(); }
+    else { showAuth('signin'); if (r.locked) formError('signinError', r.message); }
   } catch { showAuth('signin'); }
+  fillMonths($('suBirthMonth'));
   mountSchoolPicker('suSchoolPicker', null);
   initGoogleSignIn();
 }
 
-function enterApp() {
+function enterApp({ skipTutorial = false } = {}) {
   $('authView').classList.add('hidden'); $('appView').classList.remove('hidden');
   $('topSchool').textContent = me.org?.name || '';
   $('userBtn').innerHTML = `${avatarHtml(me, 'avatar-sm')}<span><div class="n">${esc(me.name)}</div><div class="r">${esc(me.role)}</div></span>`;
   $('newProjectBtn').classList.toggle('hidden', me.role !== 'teacher');
   $('emptyMainText').textContent = me.role === 'teacher' ? 'Create a project on the left to add students and resources.' : 'Your teacher adds you to projects. They will show up on the left.';
   loadProjects();
-  if (!me.tutorialSeen) setTimeout(openTutorial, 400);
+  if (!me.tutorialSeen && !skipTutorial) setTimeout(openTutorial, 400);
 }
 
 /* ====================== profile settings ====================== */
@@ -283,7 +371,7 @@ function openProfile() {
       <span id="profPreview" class="avatar avatar-lg" style="background:${esc(color)};width:64px;height:64px;font-size:22px;">${initials(me.name)}</span>
       <div>
         <div style="font-weight:700;font-size:16px;" id="profPreviewName">${esc(me.name)}</div>
-        <div class="muted small">${esc(me.email)} · ${esc(me.role)}${me.org ? ' · ' + esc(me.org.name) : ''}</div>
+        <div class="muted small">${esc(me.email || me.username || '')} · ${esc(me.role)}${me.org ? ' · ' + esc(me.org.name) : ''}</div>
       </div>
     </div>
     <div class="input-row">
@@ -300,6 +388,13 @@ function openProfile() {
       <div class="hint">This color shows on your icon, your name in transcripts, and your bar in the analysis.</div>
     </div>
     <div class="field"><label>School <span class="label-note">optional</span></label><div id="profSchoolPicker" class="school-picker"></div></div>
+    <div class="field"><label>Your data</label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a class="btn btn-soft btn-sm" href="/api/me/export" download>Download my data</a>
+        <button class="btn btn-ghost btn-sm" style="color:var(--red);" onclick="deleteMyAccount()">Delete my account</button>
+      </div>
+      <div class="hint">${me.role === 'teacher' ? 'Deleting your account also deletes every project you made, with its recordings and reports.' : 'Deleting your account also deletes the recordings and reports you added.'}</div>
+    </div>
     <div id="profErr" class="form-error hidden"></div>`,
     footer: `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="saveProfile()">Save</button>` });
   mountSchoolPicker('profSchoolPicker', me.org);
@@ -320,12 +415,23 @@ async function saveProfile() {
   } catch (e) { $('profErr').textContent = e.message; $('profErr').classList.remove('hidden'); }
 }
 
+async function deleteMyAccount() {
+  openModal({ title: 'Delete your account?', body: `<p style="margin-top:0;">${me.role === 'teacher' ? 'Your account and <b>every project you made</b>, with all their recordings, reports and analyses, will be deleted.' : 'Your account and the recordings and reports you added will be deleted. Your name is removed from your groups’ transcripts.'} This can’t be undone.</p><div class="field"><label>Type DELETE to confirm</label><input id="delConfirm" class="input" autocomplete="off" /></div><div id="delErr" class="form-error hidden"></div>`,
+    footer: `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-danger" onclick="confirmDeleteMe()">Delete account</button>` });
+}
+async function confirmDeleteMe() {
+  try {
+    await api('/api/me', { method: 'DELETE', body: { confirm: $('delConfirm').value.trim() } });
+    closeModal(); me = null; project = null; showAuth('signin'); toast('Your account was deleted');
+  } catch (e) { $('delErr').textContent = e.message; $('delErr').classList.remove('hidden'); }
+}
+
 /* ====================== tutorial ====================== */
 const TUTORIAL = {
   teacher: [
     { icon: 'users', title: 'Welcome to Visor', text: 'Visor shows you who actually did the work on a group project. It listens to the group\'s recordings and reads their document history, then writes you a fair report. Here\'s the whole flow in four steps.' },
     { icon: 'doc', title: '1. Create a project', text: 'Click <b>+ New</b> in the left sidebar and give the project a name your students will recognize. Every project gets a short code (the <b>#</b> chip in the header). Students use that code in the Visor extension to send document data.' },
-    { icon: 'users', title: '2. Add your students', text: 'On the <b>Members</b> tab, search by name or email. Students at your school show up when you search their name; anyone else, type their full email address. They need a Visor account first.' },
+    { icon: 'users', title: '2. Add your students', text: 'On the <b>Members</b> tab, search by name or email. Students at your school show up when you search their name; anyone else, type their full email address. Students under 13 can\'t sign up themselves: click <b>Create a student account</b> and give them the setup code.' },
     { icon: 'mic', title: '3. Resources come in', text: 'Students (or you) add two kinds of resources: <b>document data</b> from the Visor Chrome extension (or picked straight from Google Drive), and <b>recordings</b> of group meetings. Recordings are transcribed automatically and Visor asks who each voice is.' },
     { icon: 'sparkle', title: '4. Run the analysis', text: 'On the <b>Analysis</b> tab, click <b>Run analysis</b>. You get workload percentages, who did what, and a bottom line. Students can\'t see it unless you turn on <b>Show analysis to students</b> in the project settings (gear icon).' }
   ],
@@ -432,7 +538,8 @@ async function copyCode() {
   try { await navigator.clipboard.writeText(project.code); toast('Project code copied'); } catch { toast(project.code); }
 }
 
-function openNewProject() {
+async function openNewProject() {
+  if (!await ensureSchoolAuth()) return;
   openModal({ title: 'New project', sub: 'Name it the way your students will recognize it.', body: `<div class="field"><label>Project name</label><input id="npName" class="input" placeholder="Project name" /></div>`, footer: `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="createProject()">Create project</button>` });
   setTimeout(() => $('npName')?.focus(), 50);
   $('npName').addEventListener('keydown', e => { if (e.key === 'Enter') createProject(); });
@@ -467,9 +574,87 @@ function renderMembers() {
   const p = project;
   const rows = [];
   if (p.teacher) rows.push(`<div class="row">${avatarHtml(p.teacher)}<div class="grow"><div class="t">${esc(p.teacher.name)} <span class="pill pill-blue">Teacher</span></div><div class="s">${esc(p.teacher.email || '')}</div></div></div>`);
-  p.students.forEach((s, i) => rows.push(`<div class="row">${avatarHtml(s)}<div class="grow"><div class="t">${esc(s.name)}</div><div class="s">${esc(s.email || '')}</div></div>${p.isTeacher && !p.isDemo ? `<button class="btn-icon" title="Remove from project" onclick="removeStudent('${s.id}')">${I.x}</button>` : ''}</div>`));
-  if (!p.students.length) rows.push(`<div class="empty"><div class="ic">${I.users}</div><h4>No students yet</h4><p>${p.isTeacher ? 'Search above by name, or type a student\'s full email address.' : 'Your teacher hasn\'t added anyone yet.'}</p></div>`);
+  p.students.forEach((s, i) => {
+    const badges = !p.isTeacher ? '' : s.locked ? ' <span class="pill pill-red">Paused: under 13</span>' : s.setupPending ? ' <span class="pill pill-amber">Not set up yet</span>' : s.managed ? ' <span class="pill pill-gray">School-managed</span>' : '';
+    const manage = p.isTeacher && (s.managed || s.locked) ? `<button class="btn btn-ghost btn-sm" onclick="manageStudent('${s.id}')">${s.locked ? 'Review' : 'Manage'}</button>` : '';
+    rows.push(`<div class="row">${avatarHtml(s)}<div class="grow"><div class="t">${esc(s.name)}${badges}</div><div class="s">${esc(s.email || s.username || '')}</div></div>${manage}${p.isTeacher && !p.isDemo ? `<button class="btn-icon" title="Remove from project" onclick="removeStudent('${s.id}')">${I.x}</button>` : ''}</div>`);
+  });
+  if (!p.students.length) rows.push(`<div class="empty"><div class="ic">${I.users}</div><h4>No students yet</h4><p>${p.isTeacher ? 'Search above by name, or type a student\'s full email address. Students under 13 need an account from you: use <b>Create a student account</b>.' : 'Your teacher hasn\'t added anyone yet.'}</p></div>`);
+  if (p.isTeacher) rows.push(`<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:8px;"><div class="muted small">Student under 13? They can’t sign up themselves.</div><button class="btn btn-soft btn-sm" onclick="openCreateStudent()">${I.plusSm}Create a student account</button></div>`);
   $('membersList').innerHTML = rows.join('');
+}
+
+/* ---- school-managed student accounts (under 13) ---- */
+async function openCreateStudent() {
+  if (!await ensureSchoolAuth()) return;
+  openModal({ title: 'Create a student account', sub: 'For students under 13. No email address needed: you’ll get a username and a one-time setup code to give the student.', body: `
+    <div class="input-row">
+      <div class="field"><label>First name</label><input id="csFirst" class="input" autocomplete="off" /></div>
+      <div class="field"><label>Last name</label><input id="csLast" class="input" autocomplete="off" /></div>
+    </div>
+    <div id="csErr" class="form-error hidden"></div>`,
+    footer: `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-primary" onclick="createStudent()">Create account</button>` });
+  setTimeout(() => $('csFirst')?.focus(), 50);
+}
+async function createStudent() {
+  try {
+    const r = await api(`/api/projects/${project.id}/students/new`, { method: 'POST', body: { firstName: $('csFirst').value, lastName: $('csLast').value } });
+    project = r.project; renderProject(); loadProjectsQuiet();
+    showSetupCode(r.created.name, r.created.username, r.created.code, r.created.expiresAt);
+  } catch (e) { $('csErr').textContent = e.message; $('csErr').classList.remove('hidden'); }
+}
+function showSetupCode(name, username, code, expiresAt) {
+  const until = new Date(expiresAt).toLocaleDateString(undefined, { month: 'long', day: 'numeric' });
+  openModal({ title: `Setup code for ${esc(name)}`, sub: 'This code is shown only once. Give it to the student (print it or copy it).', body: `
+    <div id="setupSlip" class="card card-pad" style="text-align:center;">
+      <div class="muted small">Go to <b>${esc(location.origin)}</b> → <b>Set up your account</b></div>
+      <div class="muted small" style="margin-top:10px;">Setup code</div>
+      <div class="code-box mono" style="font-size:24px;letter-spacing:2px;">${esc(code)}</div>
+      <div class="muted small" style="margin-top:10px;">Username (to sign in later)</div>
+      <div class="code-box mono">${esc(username)}</div>
+      <div class="tiny muted" style="margin-top:10px;">Works until ${esc(until)}.</div>
+    </div>`,
+    footer: `<button class="btn btn-ghost" onclick="printSetupSlip()">Print</button><button class="btn btn-ghost" onclick="navigator.clipboard.writeText(${esc(JSON.stringify(`Visor setup code: ${code}\nUsername: ${username}\n${location.origin}`))}).then(()=>toast('Copied'))">Copy</button><button class="btn btn-primary" onclick="closeModal()">Done</button>` });
+}
+function printSetupSlip() {
+  const w = window.open('', '_blank', 'width=480,height=600');
+  if (!w) return toast('Allow pop-ups to print.', 'err');
+  w.document.write(`<!doctype html><title>Visor setup code</title><link rel="stylesheet" href="/app.css"><body style="padding:24px;">${$('setupSlip').outerHTML}</body>`);
+  w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+}
+function manageStudent(id) {
+  const s = project.students.find(x => x.id === id);
+  if (!s) return;
+  if (s.locked) {
+    openModal({ title: `${esc(s.name)}’s account is paused`, body: `<p style="margin-top:0;">This student told Visor they are under 13, but made the account themselves, without permission from a parent or the school. Visor paused it, and will delete it within 14 days unless you turn it back on.</p><p>Turn it on only if your school has authorized Visor for students under 13. It becomes a school-managed account and the student signs in as before.</p>`,
+      footer: `<button class="btn btn-ghost" style="color:var(--red);" onclick="deleteStudentAccount('${s.id}')">Delete now</button><button class="btn btn-primary" onclick="confirmManaged('${s.id}')">Turn on as school-managed</button>` });
+    return;
+  }
+  openModal({ title: esc(s.name), sub: `School-managed account · username <span class="mono">${esc(s.username || '')}</span>`, body: `
+    <div class="field"><label>Sign-in</label><button class="btn btn-soft btn-sm" onclick="newSetupCode('${s.id}')">New setup code</button><div class="hint">Use this if the student forgot their password. Their old password stops working.</div></div>
+    <div class="field"><label>Parent requests</label><div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <a class="btn btn-soft btn-sm" href="/api/students/${encodeURIComponent(s.id)}/export" download>Download their data</a>
+      <button class="btn btn-ghost btn-sm" style="color:var(--red);" onclick="deleteStudentAccount('${s.id}')">Delete account</button>
+    </div><div class="hint">If a parent asks to see or delete their child’s information, use these. Deleting removes the account, everything the student added, and their name from transcripts.</div></div>`,
+    footer: `<button class="btn btn-primary" onclick="closeModal()">Close</button>` });
+}
+async function confirmManaged(id) {
+  closeModal();
+  if (!await ensureSchoolAuth()) return;
+  try { await api(`/api/students/${id}/school-managed`, { method: 'POST' }); await selectProject(project.id); toast('Account turned back on'); }
+  catch (e) { toast(e.message, 'err'); }
+}
+async function newSetupCode(id) {
+  const s = project.students.find(x => x.id === id);
+  try { const r = await api(`/api/students/${id}/setup-code`, { method: 'POST' }); await selectProject(project.id); showSetupCode(s?.name || 'student', r.username, r.code, r.expiresAt); }
+  catch (e) { toast(e.message, 'err'); }
+}
+async function deleteStudentAccount(id) {
+  const s = project.students.find(x => x.id === id);
+  closeModal();
+  if (!await confirmModal('Delete this student’s account?', `${s?.name || 'This student'}'s account, the recordings and reports they added, and their name in transcripts will be deleted from every project. This can't be undone.`, { okLabel: 'Delete', danger: true })) return;
+  try { await api(`/api/students/${id}`, { method: 'DELETE' }); await selectProject(project.id); loadProjectsQuiet(); toast('Account deleted'); }
+  catch (e) { toast(e.message, 'err'); }
 }
 const onMemberSearch = debounce(async q => {
   const dd = $('memberDropdown');
