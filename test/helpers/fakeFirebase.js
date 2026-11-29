@@ -6,6 +6,8 @@
 function makeFakeFirebase() {
   const docs = new Map();   // "collection/id" -> fields
   const files = new Map();  // path -> Buffer
+  const versions = new Map();
+  const bump = k => versions.set(k, (versions.get(k) || 0) + 1);
 
   const snapOf = (col, id) => {
     const key = `${col}/${id}`;
@@ -16,8 +18,8 @@ function makeFakeFirebase() {
     return {
       id, _key: `${col}/${id}`,
       async get() { return snapOf(col, id); },
-      async set(fields) { docs.set(`${col}/${id}`, { ...fields }); },
-      async delete() { docs.delete(`${col}/${id}`); }
+      async set(fields) { docs.set(`${col}/${id}`, { ...fields }); bump(`${col}/${id}`); },
+      async delete() { docs.delete(`${col}/${id}`); bump(`${col}/${id}`); }
     };
   }
   function query(col, filters) {
@@ -36,16 +38,21 @@ function makeFakeFirebase() {
   }
   const db = {
     collection(col) { return { doc: id => refOf(col, id), ...query(col, []) }; },
-    async runTransaction(fn) {
-      const pending = [];
-      const tx = {
-        get: ref => ref.get(),
-        set: (ref, f) => pending.push(() => ref.set(f)),
-        delete: ref => pending.push(() => ref.delete())
-      };
-      const out = await fn(tx);
-      for (const p of pending) await p();
-      return out;
+    // Like Firestore's: what it read has to be unchanged when it commits, or the
+    // function runs again
+    async runTransaction(fn, { maxAttempts = 5 } = {}) {
+      for (let attempt = 1; ; attempt++) {
+        const pending = [], read = new Map();
+        const tx = {
+          get: async ref => { read.set(ref._key, versions.get(ref._key) || 0); await new Promise(r => setImmediate(r)); return ref.get(); },
+          set: (ref, f) => pending.push(() => ref.set(f)),
+          delete: ref => pending.push(() => ref.delete())
+        };
+        const out = await fn(tx);
+        if ([...read].every(([k, v]) => (versions.get(k) || 0) === v)) { for (const p of pending) p(); return out; }
+        if (attempt >= maxAttempts) throw Object.assign(new Error('Too much contention on these documents'), { code: 10 });
+        await new Promise(r => setTimeout(r, attempt * Math.random() * 4));
+      }
     },
     batch() { const ops = []; return { delete: ref => ops.push(ref), commit: async () => { for (const r of ops) await r.delete(); } }; },
     settings() {}

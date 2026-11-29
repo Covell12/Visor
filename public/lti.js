@@ -43,10 +43,17 @@
   const message = () => el('div', { id: 'ltiMsg', class: 'callout hidden', role: 'status' });
   const say = (text, kind = '') => { const m = $('ltiMsg'); m.className = `callout ${kind}`; m.textContent = text; m.classList.remove('hidden'); };
 
+  let autoSynced = false, asked = 0;
   // ── the pages ───────────────────────────────────────────────────────────
   const pages = {
     notice() {
       show(...head(d.title), el('p', { class: 'lti-lead' }, d.body), d.code ? el('p', { class: 'muted tiny' }, `Code: ${d.code}`) : null);
+    },
+    // A platform (or an app's client ID) nobody has registered
+    unknown() {
+      show(...head('Visor isn’t connected here yet'), el('p', { class: 'lti-lead' }, 'Your school’s Visor facilitator needs to add this connection under Your School, then LMS.'),
+        el('p', { class: 'muted small' }, 'If they already did, check that the client ID they entered is this one:'),
+        el('div', { class: 'lti-facts' }, el('div', {}, el('span', { class: 'muted small' }, 'Client ID'), el('code', {}, d.clientId || '(not sent)')), el('div', {}, el('span', { class: 'muted small' }, 'Issuer'), el('code', {}, d.issuer || '(not sent)'))));
     },
     // Waiting for the school's facilitator to connect this LMS
     pending() {
@@ -73,7 +80,7 @@
     student() {
       const a = d.assignment, w = a.mode, doc = d.doc, st = doc?.status || 'not-started';
       const score = st === 'returned' && doc.score != null ? `${doc.score}${doc.outOf ? ` / ${doc.outOf}` : ''}` : '';
-      const label = { 'not-started': 'Start writing', 'in-progress': 'Keep writing', submitted: 'Open your essay', returned: 'See feedback' }[st] || 'Open in Visor';
+      const label = a.type !== 'writing' ? 'Open in Visor' : { 'not-started': 'Start writing', 'in-progress': 'Keep writing', submitted: 'Open your essay', returned: 'See feedback' }[st] || 'Open in Visor';
       const facts = [];
       if (a.type === 'writing') facts.push(w === 'locked' ? 'Locked session' : 'Open session');
       if (a.timeLimitMin) facts.push(`${plural(a.timeLimitMin, 'minute')}`);
@@ -81,8 +88,8 @@
       const states = { 'not-started': ['Not started', 'pill-gray'], 'in-progress': ['In progress', 'pill-blue'], submitted: ['Submitted', 'pill-green'], returned: ['Returned', 'pill-green'] };
       const [name, pill] = states[st] || states['not-started'];
       show(...head(a.title), asWho(),
-        el('div', { class: 'lti-row' }, el('span', { class: `pill ${pill}` }, name), score ? el('span', { class: 'pill pill-violet' }, `Score ${score}`) : null, el('span', { class: 'muted small' }, facts.join(' · '))),
-        el('p', { class: 'lti-lead' }, a.needsExtension && st !== 'returned' ? 'It opens in its own tab and takes over the screen. You’ll need the Visor Chrome extension, which Visor helps you set up.' : 'It opens in its own tab.'),
+        el('div', { class: 'lti-row' }, a.type === 'writing' ? el('span', { class: `pill ${pill}` }, name) : null, score ? el('span', { class: 'pill pill-violet' }, `Score ${score}`) : null, el('span', { class: 'muted small' }, facts.join(' · '))),
+        el('p', { class: 'lti-lead' }, st === 'submitted' ? 'You’ve handed this in. Your essay stays hidden until your teacher returns it.' : a.needsExtension && st !== 'returned' ? 'It opens in its own tab and takes over the screen. You’ll need the Visor Chrome extension, which Visor helps you set up.' : 'It opens in its own tab.'),
         openForm(label, a.type === 'writing' ? 'write' : 'assignment'));
     },
     teacher() {
@@ -97,7 +104,18 @@
       const draw = s => { line.textContent = !s ? '' : !s.column ? `Scores stay in Visor: ${d.lms} didn’t give this item a gradebook column.` : `Gradebook in ${d.lms}: ${plural(s.sent, 'score')} sent${s.failed.length ? `, ${s.failed.length} couldn’t be sent` : ''}${s.waiting ? `, ${s.waiting} waiting` : ''}.`; };
       draw(s);
       if (s?.failed?.length) box.append(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async e => { e.target.disabled = true; try { const r = await api('/lti/api/resend'); draw(r.state); say(r.sent ? 'Sent.' : 'Still couldn’t be sent. Visor will keep trying.'); } catch (err) { say(err.message, 'red'); } e.target.disabled = false; } }, 'Send again'));
-      if (d.canSync) box.append(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async e => { e.target.disabled = true; try { const r = await api('/lti/api/sync'); say(`Class list: ${plural(r.total, 'student')}. ${r.added ? `${r.added} added.` : ''} ${r.removed ? `${r.removed} taken out.` : ''} ${r.held ? `${r.held} left in, because the list looked wrong.` : ''}`, 'green'); } catch (err) { say(err.message, 'red'); } e.target.disabled = false; } }, 'Update class list'));
+      const sync = async (btn, quiet) => {
+        if (btn) btn.disabled = true;
+        try {
+          const r = await api('/lti/api/sync');
+          if (!quiet || r.added || r.removed) say(`Class list: ${plural(r.total, 'student')}. ${r.added ? `${r.added} added.` : ''} ${r.removed ? `${r.removed} taken out.` : ''} ${r.held ? `${r.held} left in, because the list looked wrong.` : ''}`, 'green');
+          asked = 0; refresh();
+        } catch (err) { if (!quiet) say(err.message, 'red'); }
+        if (btn) btn.disabled = false;
+      };
+      if (d.canSync) box.append(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: e => sync(e.target) }, 'Update class list'));
+      // The class list is read twice a day at most, so Live starts with everyone
+      if (d.syncDue && !autoSynced) { autoSynced = true; sync(null, true); }
     },
     copy() {
       show(...head('This assignment is from another course'), el('p', { class: 'lti-lead' }, d.teacher ? (d.canCopy ? `“${d.assignment.title}” belongs to a different class in Visor. Make a copy in this class so your students can use it.` : 'It belongs to a class you don’t teach. Ask whoever made it, or choose another assignment.') : 'Your teacher needs to set this up for your class.'),
@@ -137,6 +155,7 @@
       const field = (id, label, input, hint) => el('div', { class: 'field' }, el('label', { for: id }, label), input, hint ? el('div', { class: 'hint' }, hint) : null);
       const inp = (id, attrs) => el('input', { id, class: 'input', ...attrs });
       let preset = 'in-class';
+      const opt = (v, t) => el('option', { value: v }, t);
       const presets = el('div', { class: 'seg', role: 'group', 'aria-label': 'Kind of session' }, [['in-class', 'In-class essay (locked)'], ['homework', 'Homework essay (open)']].map(([k, t]) => el('button', { type: 'button', 'data-p': k, 'aria-pressed': String(k === preset), onclick: () => { preset = k; presets.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.p === k))); $('ltiLimitF').classList.toggle('hidden', k !== 'in-class'); } }, t)));
       const lim = field('ltiLimit', 'Time limit (minutes)', inp('ltiLimit', { type: 'number', min: 1, max: 600, value: 45 }), 'Per student, across all their sessions.');
       lim.id = 'ltiLimitF';
@@ -144,19 +163,49 @@
         e.preventDefault();
         const due = $('ltiDue').value;
         const btn = form.querySelector('button[type=submit]');
-        go({ target: btn }, { choice: 'new', form: { preset, title: $('ltiTitle').value, instructions: $('ltiText').value, points: $('ltiPoints').value, dueAt: due ? new Date(due).toISOString() : null, timeLimitMin: preset === 'in-class' ? $('ltiLimit').value : null, blockAiSites: $('ltiAi').checked } });
+        go({ target: btn }, { choice: 'new', form: { preset, title: $('ltiTitle').value, instructions: $('ltiText').value, points: $('ltiPoints').value, dueAt: due ? new Date(due).toISOString() : null, timeLimitMin: preset === 'in-class' ? $('ltiLimit').value : null, blockAiSites: $('ltiAi').checked, graded: $('ltiGraded').checked,
+          ...($('ltiMin').value ? { minWords: $('ltiMin').value } : {}), ...($('ltiMax').value ? { maxWords: $('ltiMax').value } : {}), ...($('ltiSites').value.trim() ? { allowedSites: $('ltiSites').value.split(/[\s,]+/).filter(Boolean) } : {}), ...($('ltiPaste').value ? { allowPaste: $('ltiPaste').value } : {}) } });
       } },
         field('ltiTitle', 'Title', inp('ltiTitle', { maxlength: 200, required: true, placeholder: 'Essay on The Giver' })),
         presets,
         field('ltiText', 'Instructions', el('textarea', { id: 'ltiText', class: 'input', rows: 4, maxlength: 20000, placeholder: 'What should students write about?' })),
-        el('div', { class: 'input-row' }, field('ltiPoints', 'Points', inp('ltiPoints', { type: 'number', min: 1, max: 10000, value: 100 })), field('ltiDue', 'Due', inp('ltiDue', { type: 'datetime-local' }), `Or set it in ${d.lms}.`)),
+        el('div', { class: 'input-row' }, Object.assign(field('ltiPoints', 'Points', inp('ltiPoints', { type: 'number', min: 1, max: 10000, value: 100 })), { id: 'ltiPointsF' }), field('ltiDue', 'Due', inp('ltiDue', { type: 'datetime-local' }), `Or set it in ${d.lms}.`)),
         lim,
         el('label', { class: 'check-row' }, el('input', { id: 'ltiAi', type: 'checkbox', checked: true }), ' Block AI sites during the session'),
-        el('p', { class: 'muted small' }, 'Everything else (sites allowed, word counts, citations) uses Visor’s usual settings. Change them in Visor once it’s added.'),
+        el('label', { class: 'check-row' }, el('input', { id: 'ltiGraded', type: 'checkbox', checked: true, onchange: () => $('ltiPointsF').classList.toggle('hidden', !$('ltiGraded').checked) }), ` Add it to the ${d.lms} gradebook`),
+        el('details', { class: 'lti-more' }, el('summary', {}, 'More settings'),
+          el('div', { class: 'input-row' }, field('ltiMin', 'At least (words)', inp('ltiMin', { type: 'number', min: 1 })), field('ltiMax', 'At most (words)', inp('ltiMax', { type: 'number', min: 1 }))),
+          field('ltiSites', 'Sites allowed during a locked session', el('textarea', { id: 'ltiSites', class: 'input', rows: 2, placeholder: 'en.wikipedia.org, cdc.gov' }), 'One per line, or separated by commas. Leave empty for none.'),
+          field('ltiPaste', 'Pasting', el('select', { id: 'ltiPaste', class: 'input' }, opt('', 'Visor’s usual setting'), opt('allow', 'Allowed'), opt('internal-only', 'Only from their own essay'), opt('block', 'Not allowed')))),
+        el('p', { class: 'muted small' }, 'Anything else can be changed in Visor once it’s added.'),
         el('button', { class: 'btn btn-primary btn-lg', type: 'submit' }, 'Add assignment'));
       return form;
     }
   }
 
   (pages[d.view] || pages.notice)();
+
+  // Someone who wrote or submitted in the other tab comes back to a page that
+  // knows. Teachers' numbers move while they watch.
+  async function refresh() {
+    if (!['student', 'teacher'].includes(d.view) || document.hidden || Date.now() - asked < 8000) return;
+    asked = Date.now();
+    try {
+      const r = await api('/lti/api/status');
+      if (r.gone) return;
+      Object.assign(d, r, { view: r.view });
+      pages[d.view]();
+    } catch {} // an expired page says so when its button is used
+  }
+  document.addEventListener('visibilitychange', refresh);
+  addEventListener('focus', refresh);
+  if (d.view === 'teacher') setInterval(refresh, 30000);
+
+  // Ask the LMS for the height this needs (those that listen for it)
+  if (framed) {
+    let last = 0;
+    const size = () => { const h = Math.ceil(document.body.scrollHeight + 4); if (h !== last) { last = h; try { window.parent.postMessage({ subject: 'lti.frameResize', height: h }, '*'); } catch {} } };
+    if (window.ResizeObserver) new ResizeObserver(size).observe(document.body);
+    size();
+  }
 })();

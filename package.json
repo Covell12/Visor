@@ -11,7 +11,8 @@
     "predeploy": "node scripts/sync-engine.js && node scripts/vendor.js",
     "deploy": "firebase deploy",
     "logs": "firebase functions:log",
-    "vendor": "node scripts/vendor.js"
+    "vendor": "node scripts/vendor.js",
+    "lti-demo": "node scripts/lti-demo.js"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.8",

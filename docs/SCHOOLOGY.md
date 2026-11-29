@@ -61,6 +61,12 @@ Other courses, schools and buildings in the same Schoology organization are link
 - **Grade:** return a score in Visor and it goes to the gradebook. It isn't sent while you're still writing feedback. A comment you write in Visor stays in Visor.
 - **Class list:** students who open Visor join the class. **Update class list** (on the item, or in the class's People tab) adds the rest of the course and takes out those who left. Their work stays.
 
+## For the network and browsers
+
+- Allow `visor-ed.com` through the content filter, and let Schoology open pop-ups (it opens Visor in a new tab).
+- Visor doesn't need third-party cookies: the frame uses a short-lived token, and Visor's own tab uses its own cookie.
+- Locked sessions need Chrome with the Visor extension, as before.
+
 ## What to check first
 
 In your first course, please check these. They depend on Schoology, and a simulator can't tell.
@@ -68,11 +74,12 @@ In your first course, please check these. They depend on Schoology, and a simula
 | Check | Expect |
 |---|---|
 | Add Materials shows Visor | If not: the app isn't installed for that course, or its placement isn't Course Materials |
-| The frame opens, and **Start writing** opens a tab | If the frame is blank, look at the browser's console for a "frame-ancestors" message |
+| The frame opens, and **Start writing** opens a tab | If the frame is blank, look at the browser's console for a "frame-ancestors" message. If no tab opens, allow pop-ups for Schoology |
 | A submitted essay shows in the gradebook | "Submitted, not graded", or nothing until you grade it (Schoology may only show scores) |
 | A returned score arrives, out of the right points | `45 / 50` |
 | Schoology's due date appears in Visor after you open the item | If not, set it in Visor |
 | **Update class list** brings everyone | If not: Names and Roles isn't on, or names aren't shared |
+| In Your School, then LMS: **What it sends Visor** | Check marks for names, the gradebook and class lists after a teacher and a student have opened it |
 | The Schoology app on a phone | Unknown. Locked sessions can't work on phones in any case |
 
 ## If something goes wrong

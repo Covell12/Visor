@@ -108,10 +108,11 @@ test('Visor publishes its keys, and everything else under /lti may be framed', a
 test('an unknown platform, a turned-off one and a bad request are answered plainly', async () => {
   const s = await setup();
   const page = await (await fetch(`${base}/lti/login?iss=https://nowhere.test&login_hint=h&target_link_uri=${base}/lti/launch&client_id=x`)).text();
-  assert.match(page, /isn’t connected here yet/);
+  assert.match(page, /"view":"unknown".*nowhere\.test.*"clientId":"x"/, 'and says what it was sent, so a wrong client ID can be spotted');
   assert.match(await (await fetch(`${base}/lti/login?iss=${s.lms.issuer}`)).text(), /isn’t complete/);
   assert.match((await launch(base, s.lms, { user: s.lms.user('a'), target: 'https://evil.test/lti/launch' })).html, /isn’t one Visor opens/);
-  assert.match((await launch(base, s.lms, { user: s.lms.user('a'), target: `${base}/api/me` })).html, /isn’t one Visor opens/);
+  assert.match((await launch(base, s.lms, { user: s.lms.user('a'), target: `${base}.evil.test/lti/launch` })).html, /isn’t one Visor opens/);
+  assert.strictEqual((await launch(base, s.lms, { user: s.lms.user('a', 'teacher'), target: `${base}/` })).status, 200, 'the app’s own address is fine');
   await s.f.patch(`/api/school/lms/${s.platform.id}`, { status: 'disconnected' });
   assert.match((await studentLaunch(s)).html, /turned off/);
   await s.f.patch(`/api/school/lms/${s.platform.id}`, { status: 'active' });
@@ -618,4 +619,129 @@ test('deleting an assignment or its class clears what Visor kept for it', async 
   const d = await teach.del(`/api/classes/${t.data.classId}`, { confirmName: 'English 10: Period 3' });
   assert.strictEqual(d.status, 200, JSON.stringify(d.data));
   assert.strictEqual((await repo.listRecords('lticontext', { classId: t.data.classId })).length, 0);
+});
+
+test('turning a connection off signs everyone out, now', async () => {
+  const s = await course();
+  const st = await s.open(), tab = (await openTab(st.data.token)).client, kim = (await openTab((await s.open({ user: s.lms.user('kim', 'student') })).data.token)).client;
+  const other = await course(), stranger = (await openTab((await other.open()).data.token)).client;
+  assert.strictEqual((await tab.get('/api/me')).data.signedIn, true);
+  await tab.post('/api/ext/token');
+  const id = (await tab.get('/api/me')).data.user.id;
+  assert.strictEqual((await repo.listRecords('exttoken', { studentId: id })).length, 1);
+  await s.f.patch(`/api/school/lms/${s.platform.id}`, { status: 'disconnected' });
+  for (const c of [tab, kim]) assert.strictEqual((await c.get('/api/me')).data.signedIn, false);
+  assert.strictEqual((await repo.listRecords('exttoken', { studentId: id })).length, 0, 'and their extension');
+  assert.strictEqual((await stranger.get('/api/me')).data.signedIn, true, 'nobody else');
+  assert.strictEqual((await s.f.get('/api/me')).data.signedIn, true, 'not the facilitator');
+  // Turned on again, they come back by opening it
+  await s.f.patch(`/api/school/lms/${s.platform.id}`, { status: 'active' });
+  assert.strictEqual((await openTab((await s.open()).data.token)).status, 303);
+});
+
+test('the facilitator can see what the LMS sends, without seeing who', async () => {
+  const s = await course();
+  await new Promise(r => setTimeout(r, 1100)); // what's noted is written a second apart at most
+  await s.open();
+  await s.teach();
+  await studentLaunch(s, { signKey: { ...lti.newKey(), kid: s.lms.keys[0].kid } });
+  await studentLaunch(s, { nonce: 'bad' });
+  const d = (await s.f.get('/api/school/lms')).data.platforms[0].diagnostics;
+  assert.deepStrictEqual([d.seen.teacher.name, d.seen.student.email, d.seen.teacher.gradebook, d.seen.teacher.classList, d.seen.teacher.course, d.seen.teacher.organization], [true, true, true, true, true, true]);
+  assert.ok(d.seen.addMaterials);
+  assert.deepStrictEqual(new Set(d.problems.map(p => p.code)), new Set(['signature', 'nonce']));
+  assert.strictEqual(JSON.stringify(d).match(/sam|ada|Jones|Lovelace|school\.test/i), null, 'nobody’s name, address or ID');
+  const bare = await setup();
+  assert.strictEqual((await bare.f.get('/api/school/lms')).data.platforms[0].diagnostics !== undefined, true);
+  await launch(base, bare.lms, { user: { sub: 'x', roles: R.student }, link: item('r1'), nrps: false, guid: '' });
+  const b = (await bare.f.get('/api/school/lms')).data.platforms[0].diagnostics.seen.student;
+  assert.deepStrictEqual([b.name, b.email, b.gradebook, b.classList, b.organization], [false, false, false, false, false]);
+  assert.strictEqual((await (await fetch(`${base}/api/school/lms`)).json()).error, 'not signed in');
+});
+
+test('deep linking options: no gradebook column, limits and allowed sites', async () => {
+  const s = await setup();
+  const t = await teacherLaunch(s, { type: lti.MESSAGES.DEEP, link: null, deep: {} });
+  const r = await api(t.data.token, '/lti/api/deep-link', { choice: 'new', form: { preset: 'in-class', title: 'Ungraded', graded: false, minWords: 200, maxWords: 400, allowedSites: ['cdc.gov', 'en.wikipedia.org'], allowPaste: 'block' } });
+  const it = lti.decodeJwt(r.data.jwt).payload[lti.CLAIM.dlContentItems][0];
+  assert.strictEqual(it.lineItem, undefined);
+  const a = await repo.getRecord('assignment', r.data.assignment.id);
+  assert.deepStrictEqual([a.lmsUngraded, a.lmsPoints, a.writing.minWords, a.writing.maxWords, a.writing.allowedSites, a.writing.allowPaste], [true, undefined, 200, 400, ['cdc.gov', 'en.wikipedia.org'], 'block']);
+  const bad = await api(t.data.token, '/lti/api/deep-link', { choice: 'new', form: { title: 'x', minWords: 500, maxWords: 100 } });
+  assert.strictEqual(bad.status, 400);
+  assert.match(bad.data.error, /Maximum words/);
+});
+
+test('a platform that invents installations is stopped', async () => {
+  const s = await setup({ connect: false });
+  for (let i = 0; i < 200; i++) await repo.putRecord('ltideployment', { id: `fake${i}`, projectId: s.platform.id, platformId: s.platform.id, status: 'pending' });
+  const r = await launch(base, s.lms, { user: s.lms.user('a', 'teacher'), link: item('r1'), deployment: 'another' });
+  assert.deepStrictEqual([r.data.view, r.data.code], ['notice', 'installations']);
+});
+
+test('whatever a platform sends, Visor answers with a page, never an error or a hang', async () => {
+  const s = await setup();
+  const junk = [undefined, null, 0, -1, 1e308, true, '', 'x', 'x'.repeat(5000), [], [[]], {}, { id: {} }, { id: ['a'] }, { id: 'x'.repeat(2000) }, '\u0000', '‮‭', '<script>alert(1)</script>', "'; DROP TABLE users; --", '__proto__', 'constructor', { __proto__: { admin: true } }, NaN];
+  const claims = ['context', 'resource_link', 'custom', 'tool_platform', 'roles', 'target_link_uri', 'deployment_id'].map(c => C(c)).concat(['https://purl.imsglobal.org/spec/lti-ags/claim/endpoint', 'https://purl.imsglobal.org/spec/lti-nrps/claim/namesroleservice', 'https://purl.imsglobal.org/spec/lti-dl/claim/deep_linking_settings', 'given_name', 'family_name', 'name', 'email', 'sub', 'exp', 'iat']);
+  let n500 = 0, done = 0;
+  for (const c of claims) for (const v of junk) {
+    if (v === undefined && done % 3) continue;
+    for (const type of done % 2 ? ['LtiResourceLinkRequest'] : ['LtiDeepLinkingRequest']) {
+      const r = await launch(base, s.lms, { user: s.lms.user('ada', 'teacher'), link: item('r1'), deep: type === 'LtiDeepLinkingRequest' ? {} : null, type, extra: { [c]: v } });
+      done++;
+      if (r.status >= 500) { n500++; console.log('500 for', c, JSON.stringify(v)?.slice(0, 60), r.html.slice(0, 200)); }
+      assert.ok(r.data || r.status === 400 || r.status === 401, `${c}: ${r.status}`);
+      assert.ok(!/<script>alert/.test(r.html), 'never raw markup');
+    }
+  }
+  assert.strictEqual(n500, 0);
+  assert.strictEqual((await fetch(`${base}/api/config`)).status, 200, 'and the site is still up');
+  assert.strictEqual(({}).admin, undefined);
+});
+
+test('a page left open finds out what happened in the other tab', async () => {
+  const s = await course();
+  const st = await s.open(), t = await s.teach();
+  const status = async tok => (await api(tok, '/lti/api/status')).data;
+  assert.deepStrictEqual([(await status(st.data.token)).view, (await status(st.data.token)).doc], ['student', null]);
+  assert.strictEqual((await status(t.data.token)).counts.submitted, 0);
+  const stu = (await openTab(st.data.token)).client, doc = (await stu.get(`/api/write/${s.assignmentId}`)).data.doc;
+  await stu.post(`/api/write/${doc.id}/sessions`, { surfaceId: 'tab', surf: 'tab' });
+  await stu.post(`/api/write/${doc.id}/submit`);
+  assert.strictEqual((await status(st.data.token)).doc.status, 'submitted');
+  assert.deepStrictEqual([(await status(t.data.token)).counts.submitted, (await status(t.data.token)).scores.sent], [1, 1]);
+  assert.strictEqual((await status(st.data.token)).counts, undefined, 'a student sees only their own');
+  assert.strictEqual((await api('junk', '/lti/api/status')).status, 401);
+  const teach = (await openTab(t.data.token)).client;
+  await teach.post(`/api/assignments/${s.assignmentId}/publish`, { published: false });
+  assert.deepStrictEqual(await status(st.data.token), { gone: true });
+});
+
+test('a shared app: only someone who runs the platform can connect a school to it', async () => {
+  const lms = new FakeLms({ clientId: 'shared-client' });
+  await lms.start();
+  lms.toolJwks = `${base}/lti/jwks.json`;
+  lmses.push(lms);
+  // The shared platform is Schoology's: point its addresses at the stand-in
+  const { LMS, platformId } = require('../lib/lti-service');
+  process.env.LTI_SCHOOLOGY_CLIENT_ID = 'shared-client';
+  const saved = { ...LMS.schoology };
+  Object.assign(LMS.schoology, { issuer: lms.issuer, authUrl: `${lms.base}/auth`, tokenUrl: `${lms.base}/token`, jwksUrl: `${lms.base}/jwks` });
+  try {
+    const t = await launch(base, lms, { user: lms.user('t', 'teacher'), link: item('r1') });
+    assert.deepStrictEqual([t.data.view, t.data.connect], ['pending', null], 'a teacher is told to ask, not handed the link');
+    const admin = { ...lms.user('root', 'teacher'), roles: [...R.teacher, ...R.admin] };
+    const a = await launch(base, lms, { user: admin, link: item('r1') });
+    assert.ok(a.data.connect);
+    const f = client(), fu = (await signup(f, 'teacher', 'Fern', { schoolName: `Shared ${++n}` })).data.user;
+    assert.strictEqual((await f.post(`/api/lti/connect/${a.data.connect.split('/').pop()}`)).status, 200, 'any school can connect its own installation');
+    const open = await launch(base, lms, { user: lms.user('t', 'teacher'), link: item('r1') });
+    assert.strictEqual(open.data.view, 'choose');
+    assert.strictEqual((await repo.readCore()).classes[open.data.classId].orgId, fu.orgId);
+    // It isn't anyone's to register, list or turn off
+    assert.strictEqual((await f.post('/api/school/lms', { lms: 'schoology', clientId: 'shared-client' })).status, 409);
+    assert.deepStrictEqual((await f.get('/api/school/lms')).data.platforms, []);
+    const id = platformId(lms.issuer, 'shared-client');
+    assert.strictEqual((await f.patch(`/api/school/lms/${id}`, { status: 'disconnected' })).status, 404);
+  } finally { delete process.env.LTI_SCHOOLOGY_CLIENT_ID; Object.assign(LMS.schoology, saved); }
 });

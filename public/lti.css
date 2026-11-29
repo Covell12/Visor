@@ -26,3 +26,10 @@ body.lti { background: #fff; padding: 18px; }
 .lti .callout.green { background: var(--green-soft); color: #235A33; }
 .lti .callout.red { background: var(--red-soft); color: #8A2C29; }
 @media (max-width: 420px) { body.lti { padding: 14px; } .lti-copy { flex-wrap: wrap; } .lti-copy .btn { width: 100%; justify-content: center; } }
+
+.lti-facts { display: grid; gap: 8px; margin-top: 8px; }
+.lti-facts > div { display: grid; gap: 2px; padding: 8px 12px; border-radius: var(--r); background: var(--surface-2); }
+.lti-facts code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.lti-more { margin: 4px 0 14px; padding: 10px 12px; border-radius: var(--r); background: var(--surface-2); }
+.lti-more summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.lti-more .field:first-of-type { margin-top: 12px; }

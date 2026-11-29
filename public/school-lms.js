@@ -52,13 +52,41 @@ async function lmsSave() {
   try { await api('/api/school/lms', { method: 'POST', body }); lm.data = await api('/api/school/lms'); lmsDraw(); toast('Connection saved'); }
   catch (e) { formError('lmsErr', e.message); }
 }
+// What the LMS has sent lately, as a list of what's there and what isn't. Only
+// whether each part was there: Visor doesn't keep what was in it.
+const LMS_CODES = {
+  signature: 'A launch wasn’t signed with the LMS’s key. Check the JWKS address in the LMS.', 'unknown-key': 'The LMS signed with a key Visor couldn’t find. Check the JWKS address, or wait a minute if it just changed its keys.', iss: 'A launch came from another LMS.', aud: 'A launch was for a different client ID.',
+  expired: 'Someone opened an old launch.', iat: 'Someone opened an old launch.', nonce: 'A launch didn’t match the request Visor started.', state: 'A sign-in took longer than 10 minutes.', replay: 'A launch was opened twice.', anonymous: 'The LMS didn’t say who someone was. Check its privacy setting.', deployment: 'A launch didn’t say which installation it was from.',
+  keys: 'Visor couldn’t reach the LMS’s keys address.', version: 'The LMS used an older version of LTI.', message: 'The LMS opened Visor in a way it doesn’t handle.', target: 'The LMS asked for an address that isn’t Visor’s.', 'return-url': 'The LMS didn’t say where to send a new assignment.', 'platform-error': 'The LMS stopped the sign-in itself.', installations: 'Too many installations are waiting to be linked.'
+};
+function lmsDiagHtml(d) {
+  if (!d) return '<p class="muted small">Nobody has opened Visor from this LMS yet. What it sends shows here once someone does.</p>';
+  const t = d.seen.teacher, s = d.seen.student, row = (ok, label, hint) => `<li><span class="lms-check ${ok === true ? 'ok' : ok === false ? 'no' : 'wait'}">${ok === true ? I.check : ok === false ? I.x : '–'}</span><span class="grow">${label}${hint ? `<span class="tiny muted">${hint}</span>` : ''}</span></li>`;
+  const each = (k, good, bad) => (t?.[k] === true || s?.[k] === true ? row(true, good) : (t || s) ? row(false, good, bad) : row(null, good));
+  const items = [
+    t || s ? row(!!t, 'A teacher opened Visor', t ? ` ${timeAgo(t.at)}` : '') : row(null, 'A teacher opened Visor'),
+    s ? row(true, 'A student opened Visor', ` ${timeAgo(s.at)}`) : row(null, 'A student opened Visor'),
+    row(d.seen.addMaterials ? true : null, 'Add Materials worked', d.seen.addMaterials ? '' : ' Not tried yet. A teacher adds Visor from a course’s Add Materials menu.'),
+    each('name', 'Names are shared', ' Students show as “Student #1a2b”. Allow names in the LMS’s privacy setting for Visor.'),
+    each('email', 'Email addresses are shared', ' Optional. Visor works without them.'),
+    each('course', 'The course is sent', ' Open it from inside a course.'),
+    each('gradebook', 'Scores can go to the gradebook', ' Turn on Assignment and Grade Services, and add the item through Add Materials so it has a column.'),
+    each('classList', 'Class lists can be read', ' Turn on Names and Roles.'),
+    each('organization', 'The LMS names its organization', ' New installations will need linking one by one.'),
+    ...(t?.dueDate ? [t.dueDate === 'sent' ? row(true, 'Due dates come from the LMS') : row(false, 'Due dates come from the LMS', t.dueDate === 'blank' ? ' The LMS sent no date for that item. That’s expected if it has none.' : ' Set due dates in Visor.')] : [])
+  ];
+  const probs = (d.problems || []).slice(0, 6);
+  return `<details class="lms-diag" ${probs.length ? 'open' : ''}><summary>What it sends Visor${probs.length ? ` <span class="pill pill-amber">${vcPlural(probs.length, 'recent problem')}</span>` : ''}</summary><ul class="lms-checks">${items.join('')}</ul>
+    ${probs.length ? `<h3 class="lms-probs-h">Recent problems</h3><ul class="lms-probs">${probs.map(p => `<li><span class="grow">${esc(LMS_CODES[p.code] || `A launch was refused (${p.code}).`)}</span><span class="tiny muted">${esc(timeAgo(p.at))}</span></li>`).join('')}</ul>` : ''}</details>`;
+}
 function lmsCardHtml(p) {
   const on = p.status === 'active';
   return `<section class="card card-pad lms-card"><div class="lms-card-h"><div><h2>${esc(p.name)}</h2><div class="tiny muted">Client ID ${esc(p.clientId)} · ${vcPlural(p.courses, 'course')} in Visor</div></div>
       <span class="pill ${on ? 'pill-green' : 'pill-gray'}">${on ? 'On' : 'Off'}</span>
       <button class="btn btn-ghost btn-sm" onclick="lmsTurn('${p.id}',${!on})">${on ? 'Turn off' : 'Turn on'}</button></div>
     ${p.deployments.length ? `<ul class="lms-installs">${p.deployments.map(i => `<li><span class="pill ${i.status === 'linked' ? 'pill-green' : 'pill-amber'}">${i.status === 'linked' ? 'Connected' : 'Waiting for a link'}</span><span class="grow">${esc(i.name || 'Installation')}</span><span class="tiny muted">opened ${lmsTime(i.lastLaunchAt)}</span>${i.status === 'linked' ? `<button class="linklike" onclick="lmsForget('${p.id}','${i.id}')">Disconnect</button>` : ''}</li>`).join('')}</ul>`
-      : `<p class="muted small">No installations yet. Install the app, then open it from a course.</p>`}</section>`;
+      : `<p class="muted small">No installations yet. Install the app, then open it from a course.</p>`}
+    ${lmsDiagHtml(p.diagnostics)}</section>`;
 }
 async function lmsTurn(id, on) {
   if (!on && !await confirmModal('Turn this connection off?', 'Nobody will be able to open Visor from that LMS, and scores won’t be sent. Classes and essays stay.', { okLabel: 'Turn off' })) return;
