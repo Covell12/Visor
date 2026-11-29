@@ -655,3 +655,22 @@ button.term-chip:hover { box-shadow: inset 0 0 0 1px var(--brand); }
 .class-school-note { margin: 12px 36px 0; }
 @media (max-width: 720px) { .class-school-note { margin: 12px 16px 0; } }
 .live-flags { color: #A1640B; font-weight: 600; }
+
+/* ---------- LMS connections (school-lms.js) ---------- */
+.lms-page { display: grid; gap: 18px; }
+.lms-head h1 { margin: 4px 0 6px; font-size: 24px; font-weight: 650; letter-spacing: -0.015em; }
+.lms-head p { margin: 0; max-width: 62ch; }
+.lms-card h2, .lms-setup h2 { margin: 0 0 4px; font-size: 16px; font-weight: 650; }
+.lms-card-h { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.lms-card-h > div { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.lms-installs { margin: 12px 0 0; padding: 0; list-style: none; }
+.lms-installs li { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+.lms-steps { margin: 0 0 16px; padding-left: 20px; display: grid; gap: 10px; font-size: 14.5px; }
+.lms-copy { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 8px 0; padding: 8px 12px; border-radius: var(--r); background: var(--surface-2); }
+.lms-copy > div { min-width: 0; }
+.lms-copy code, .lms-steps code { font-family: var(--mono); font-size: 12.5px; overflow-wrap: anywhere; }
+.lms-next { margin: 14px 0 0; }
+.lms-connect { display: grid; gap: 12px; justify-items: start; }
+.lms-connect h1 { margin: 0; font-size: 20px; font-weight: 650; }
+.lms-connect p { margin: 0; }
+.class-lms { margin-bottom: 16px; }

@@ -1,0 +1,28 @@
+/* Visor inside an LMS's frame. A small page in someone else's site, so it takes
+   its colours and controls from app.css and adds only what's needed to fit. */
+body.lti { background: #fff; padding: 18px; }
+.lti-page { max-width: 640px; margin: 0 auto; }
+.lti-head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.lti-head h1 { margin: 0; font-size: 18px; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.lti-head p { margin: 2px 0 0; }
+.lti-lead { margin: 10px 0 14px; overflow-wrap: anywhere; }
+.lti-who { margin: -6px 0 10px; }
+.lti-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.lti-open { display: inline-block; margin-right: 8px; }
+.lti-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.lti-actions .lti-open { margin: 0; }
+.lti-sync { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.lti-sync p { margin: 0; flex: 1 1 220px; }
+.lti-copy { display: flex; gap: 8px; margin-bottom: 8px; }
+.lti-copy .input { flex: 1; min-width: 0; }
+.lti-list { display: grid; gap: 8px; margin-top: 12px; }
+.lti-item { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--r); box-shadow: var(--shadow-sm); }
+.lti-item > div { min-width: 0; overflow-wrap: anywhere; }
+.lti .seg { margin-bottom: 14px; }
+.lti-form { margin-top: 14px; }
+.lti-form textarea { resize: vertical; }
+.lti .check-row { display: flex; align-items: center; gap: 8px; margin: 2px 0 10px; font-size: 14px; }
+.lti .callout { margin-top: 12px; }
+.lti .callout.green { background: var(--green-soft); color: #235A33; }
+.lti .callout.red { background: var(--red-soft); color: #8A2C29; }
+@media (max-width: 420px) { body.lti { padding: 14px; } .lti-copy { flex-wrap: wrap; } .lti-copy .btn { width: 100%; justify-content: center; } }

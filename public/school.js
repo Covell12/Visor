@@ -47,6 +47,7 @@ function schoolDraw() {
         <div class="course-sub">${s.facilitators.length ? `${s.facilitators.length > 1 ? 'Facilitators' : 'Facilitator'}: ${esc(s.facilitators.join(', '))}` : 'Nobody runs this school on Visor yet'}</div></div>
       ${d.canRun ? `<div class="school-actions">
         ${uninvited ? `<button class="btn btn-ghost" onclick="schoolInviteAll()">${d.mailReady ? 'Send' : 'Copy'} ${vcPlural(uninvited, 'invite')}</button>` : ''}
+        <button class="btn btn-ghost" onclick="VisorRouter.go('/school/lms')">${I.puzzle}LMS</button>
         <button class="btn btn-ghost" onclick="openSchoolSettings()">${I.gear}Settings</button>
         <button class="btn btn-primary" onclick="openAddPeople()">${I.plusSm}Add people</button></div>` : ''}
       ${!d.canRun && s.managed && d.myFacilitatorRequest?.status !== 'pending' ? `<div class="school-actions"><button class="btn btn-ghost" onclick="openFacilitatorAsk()">Ask to be a facilitator</button></div>` : ''}
@@ -164,14 +165,14 @@ function schoolDrawRows() {
   $('schoolRows').innerHTML = !d.people.length || !list.length
     ? `<div class="feed-empty"><b>${d.people.length ? 'Nobody matches that' : 'Nobody here yet'}</b>${d.people.length ? 'Try a different search or filter.' : run ? 'Add people to start.' : ''}</div>`
     : `<div class="card roster-card"><table class="roster school-table">
-      <thead><tr>${run ? `<th class="school-check"><input type="checkbox" aria-label="Select everyone shown" ${shown.every(p => sq.picked.has(p.id)) ? 'checked' : ''} onchange="schoolPickAll(this.checked)" /></th>` : ''}<th>Name</th><th>Role</th><th>Grades</th><th>Status</th>${run ? '<th><span class="sr-only">Actions</span></th>' : ''}</tr></thead>
+      <thead><tr>${run ? `<th class="school-check"><input type="checkbox" aria-label="Select everyone shown" ${shown.filter(p => !p.fromLms).every(p => sq.picked.has(p.id)) ? 'checked' : ''} onchange="schoolPickAll(this.checked)" /></th>` : ''}<th>Name</th><th>Role</th><th>Grades</th><th>Status</th>${run ? '<th><span class="sr-only">Actions</span></th>' : ''}</tr></thead>
       <tbody>${shown.map(p => `<tr>
-        ${run ? `<td class="school-check"><input type="checkbox" aria-label="Select ${esc(p.name || p.email)}" ${sq.picked.has(p.id) ? 'checked' : ''} onchange="schoolPick('${p.id}',this.checked)" /></td>` : ''}
+        ${run ? `<td class="school-check">${p.fromLms ? '' : `<input type="checkbox" aria-label="Select ${esc(p.name || p.email)}" ${sq.picked.has(p.id) ? 'checked' : ''} onchange="schoolPick('${p.id}',this.checked)" />`}</td>` : ''}
         <td><div class="roster-name">${avatarHtml({ name: p.name || p.email, avatarColor: p.avatarColor, avatarUrl: p.avatarUrl }, 'avatar-sm')}<span><b>${esc(p.name || p.email)}</b>${p.title ? `<div class="tiny muted">${esc(p.title)}</div>` : ''}${p.name ? `<div class="tiny muted">${esc(p.email)}</div>` : ''}</span></div></td>
         <td><span class="pill ${ROLE_PILL[p.role] || 'pill-gray'}">${esc(schoolRoleLabel(p.role))}</span></td>
         <td class="roster-num">${p.grades.length ? esc(p.grades.join(', ')) : '–'}</td>
-        <td><span class="pill ${SCHOOL_STATUS[p.status][1]}">${SCHOOL_STATUS[p.status][0]}</span></td>
-        ${run ? `<td>${ddHtml({ id: `sp-${p.id}`, btnClass: 'btn-icon', btn: I.gear, label: `Options: ${p.name || p.email}`, right: true, items: [
+        <td><span class="pill ${SCHOOL_STATUS[p.status][1]}">${p.fromLms ? 'From your LMS' : SCHOOL_STATUS[p.status][0]}</span></td>
+        ${run ? `<td>${p.fromLms ? '' : ddHtml({ id: `sp-${p.id}`, btnClass: 'btn-icon', btn: I.gear, label: `Options: ${p.name || p.email}`, right: true, items: [
           { label: isStudentRow(p) ? 'Edit role and grades' : 'Edit role, grades and title', icon: I.edit, onclick: `openSchoolEdit(['${p.id}'])` },
           ...(p.status === 'joined' ? [] : [{ label: d.mailReady ? 'Send invite' : 'Copy invite link', icon: I.copy, onclick: d.mailReady ? `schoolSend(['${p.id}'])` : `schoolCopyLinks(['${p.id}'])` }, ...(d.mailReady ? [{ label: 'Copy invite link', icon: I.copy, onclick: `schoolCopyLinks(['${p.id}'])` }] : [])]),
           { label: 'Remove from school', icon: I.trash, onclick: `schoolRemove(['${p.id}'])`, danger: true }] })}</td>` : ''}
@@ -188,7 +189,7 @@ function schoolDrawBulk() {
     <button class="linklike" onclick="sq.picked.clear();schoolDrawRows()">Clear</button></div>`;
 }
 function schoolPick(id, on) { if (on) sq.picked.add(id); else sq.picked.delete(id); schoolDrawBulk(); }
-function schoolPickAll(on) { for (const p of schoolFiltered().slice(0, sq.shown)) if (on) sq.picked.add(p.id); else sq.picked.delete(p.id); schoolDrawRows(); }
+function schoolPickAll(on) { for (const p of schoolFiltered().slice(0, sq.shown).filter(x => !x.fromLms)) if (on) sq.picked.add(p.id); else sq.picked.delete(p.id); schoolDrawRows(); }
 
 /* ---- no school yet, and setting one up ---- */
 function schoolDrawNone(el) {

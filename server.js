@@ -25,6 +25,7 @@ const repo = require('./lib/repo');
 const audioStorage = require('./lib/audioStorage');
 const imageStorage = require('./lib/imageStorage');
 const schools = require('./lib/schools');
+const ltiRoutes = require('./lib/lti-routes');
 const audioFormats = require('./lib/audioFormats');
 const audioConvert = require('./lib/audioConvert');
 const { normalizeReport, buildDriveReport } = require('./lib/reports');
@@ -153,6 +154,10 @@ const now = () => new Date().toISOString();
 class HttpError extends Error {
   constructor(status, message, data) { super(message); this.status = status; this.data = data; }
 }
+// Set once the LTI routes are in place (below). Never throws, and does nothing for
+// work that isn't from an LMS.
+let ltiHooks = null;
+const ltiScore = docId => (ltiHooks ? ltiHooks.docChanged(docId) : Promise.resolve());
 // Express 4 doesn't catch rejected promises, so every async route goes through this.
 const ah = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -164,13 +169,14 @@ app.set('trust proxy', 1);
 // The extension's side panel frames /write/… (Section 8.5). Only Visor itself
 // and extension pages may frame it; no X-Frame-Options (it can't express that).
 app.use((req, res, next) => {
-  if (!req.path.startsWith('/api/')) res.setHeader('Content-Security-Policy', "frame-ancestors 'self' chrome-extension:");
+  // (An LMS frames what's under /lti, which sets its own: lib/lti-pages.js)
+  if (!req.path.startsWith('/api/') && !req.path.startsWith('/lti/')) res.setHeader('Content-Security-Policy', "frame-ancestors 'self' chrome-extension:");
   next();
 });
 app.use(express.json({ limit: '32mb' }));
 app.use(sessionMiddleware({ getSecret: getSessionSecret, maxAgeMs: 1000 * 60 * 60 * 24 * 14, secure: IS_PROD }));
 // On your computer this serves the page. On Firebase, Hosting serves public/
-// itself and only sends /api, /privacy and /terms here.
+// itself and only sends /api, /lti, /privacy and /terms here.
 app.use(express.static(path.join(__dirname, 'public')));
 
 // The Chrome extension posts from a chrome-extension:// origin
@@ -398,9 +404,13 @@ function verifyPassword(password, user) {
 function publicUser(u, core) {
   if (!u) return null;
   const org = core ? core.orgs[u.orgId] : null;
-  return { id: u.id, email: u.email, firstName: u.firstName, lastName: u.lastName, name: `${u.firstName} ${u.lastName}`.trim(), role: u.role, orgId: u.orgId, org: publicOrg(org), ...(schools.isFacilitator(org, u.id) ? { facilitator: true } : {}), avatarColor: u.avatarColor || null, ...avatarField(u), tutorialSeen: !!u.tutorialSeen };
+  return { id: u.id, email: emailOf(u), ...(u.lms ? { fromLms: true } : {}), firstName: u.firstName, lastName: u.lastName, name: `${u.firstName} ${u.lastName}`.trim(), role: u.role, orgId: u.orgId, org: publicOrg(org), ...(schools.isFacilitator(org, u.id) ? { facilitator: true } : {}), avatarColor: u.avatarColor || null, ...avatarField(u), tutorialSeen: !!u.tutorialSeen };
 }
 
+// What to show for someone's email: their sign-in address, or (for an account that
+// comes from an LMS, which has none) the address the LMS sent. Never used to find
+// or match an account.
+const emailOf = u => u?.email || u?.lms?.email || '';
 // Someone's picture, for anything that shows them. Only there if they chose one.
 const avatarField = u => (u?.avatar?.id ? { avatarUrl: `/api/users/${u.id}/avatar?v=${u.avatar.id}` } : {});
 
@@ -753,16 +763,17 @@ const membersOf = (core, org) => Object.values(core.users).filter(u => u.orgId =
 const roleOfMember = (org, u) => (schools.isFacilitator(org, u.id) ? 'facilitator' : u.role === 'teacher' ? 'teacher' : 'student');
 async function fillRoster(core, org, roster) {
   const listed = new Set(roster.people.map(p => p.email));
-  const missing = membersOf(core, org).filter(u => !listed.has(u.email));
+  // (Accounts from an LMS have no address to list: the LMS says who they are)
+  const missing = membersOf(core, org).filter(u => u.email && !listed.has(u.email));
   if (!missing.length) return roster;
   await changeRoster(org.id, r => schools.addPeople(r, missing.filter(u => !r.people.some(p => p.email === u.email)).map(u => ({ email: u.email, name: fullName(u), role: roleOfMember(org, u) })), { by: 'joined', at: now() }));
   return schoolRoster(org.id);
 }
 // The list as people see it. Joined is whether the account is in this school.
 function schoolRows(core, org, roster, canRun) {
-  const members = new Map(membersOf(core, org).map(u => [u.email, u]));
+  const members = new Map(membersOf(core, org).map(u => [u.email || `u-${u.id}`, u]));
   const row = (p, u) => ({
-    id: p?.id || `u-${u.id}`, email: p?.email || u.email, name: u ? fullName(u) : p.name, role: p?.role || roleOfMember(org, u), grades: p?.grades || [], title: p?.title || '',
+    id: p?.id || `u-${u.id}`, email: p?.email || emailOf(u), ...(u?.lms ? { fromLms: true } : {}), name: u ? fullName(u) : p.name, role: p?.role || roleOfMember(org, u), grades: p?.grades || [], title: p?.title || '',
     status: u ? 'joined' : !canRun ? 'waiting' : p.invitedAt ? 'invited' : 'added',
     ...(canRun && p?.invitedAt ? { invitedAt: p.invitedAt } : {}), avatarColor: u?.avatarColor || null, ...avatarField(u)
   });
@@ -1145,6 +1156,7 @@ app.post('/api/school/facilitator-request', requireAuth, ah(async (req, res) => 
     const { me, org } = schoolFor(req, core);
     if (!schools.isManaged(org)) throw new HttpError(409, 'Nobody runs this school yet, so you can take it over.');
     if (schools.isFacilitator(org, me.id)) throw new HttpError(409, 'You’re already a facilitator here.');
+    if (me.lms) throw new HttpError(409, 'Your account comes from your school’s LMS. Ask your facilitator to invite your own email address instead.');
     me.facilitatorRequest = { orgId: org.id, status: 'pending', at: now(), note: cleanText(req.body?.note, 300) };
     return selfUser(me, core);
   });
@@ -1874,7 +1886,7 @@ async function analyzeProject(core, project) {
   if (!resources.length) throw new HttpError(400, 'Add at least one resource first');
   const members = projectPeople(core, project);
   const students = members.filter(m => m.role === 'student');
-  for (const m of members) m.email = core.users[m.id]?.email || null;
+  for (const m of members) m.email = emailOf(core.users[m.id]) || null;
 
   const people = [];
   const getPerson = ({ id, name, email }) => {
@@ -2119,13 +2131,13 @@ function publicTeachers(core, cls, withEmail = false) {
     const t = { id: u.id, name: fullName(u), avatarColor: u.avatarColor || null, ...avatarField(u), owner: u.id === cls.teacherId };
     if (classes.staffRole(cls, u.id) === 'assistant') t.assistant = true;
     if (u.title) t.title = u.title;
-    if (withEmail) t.email = u.email;
+    if (withEmail) t.email = emailOf(u);
     return t;
   });
 }
 // Advisors aren't listed as teachers, so only the class's staff get these
 const publicAdvisors = (core, cls) => (cls.advisorIds || []).map(id => own(core.users, id)).filter(Boolean)
-  .map(u => ({ id: u.id, name: fullName(u), email: u.email, avatarColor: u.avatarColor || null, ...avatarField(u) }));
+  .map(u => ({ id: u.id, name: fullName(u), email: emailOf(u), avatarColor: u.avatarColor || null, ...avatarField(u) }));
 
 // teacher: the owner. teachers: everyone listed as teaching it. isTeacher: anyone
 // on the staff, advisors included.
@@ -2145,7 +2157,7 @@ function publicClass(core, cls, me) {
   return {
     ...base,
     staffRole: classes.staffRole(cls, me.id), canManageStaff: classes.canManageStaff(cls, me.id), advisors: publicAdvisors(core, cls),
-    joinCode: cls.joinCode, joinOpen: cls.joinOpen !== false,
+    joinCode: cls.joinCode, joinOpen: cls.joinOpen !== false, ...(cls.lms ? { fromLms: true } : {}),
     students: cls.studentIds.map(id => publicUser(core.users[id])).filter(Boolean).sort((a, b) => a.lastName.localeCompare(b.lastName) || a.firstName.localeCompare(b.firstName)),
     pendingInvites: cls.pendingInvites || [],
     accommodations: cls.accommodations || {},
@@ -2407,7 +2419,7 @@ app.get('/api/classes/:id/school-people', requireAuth, ah(async (req, res) => {
   const core = await repo.readCore();
   const got = teacherClass(req, core);
   const out = classes.schoolPeople(core, got.cls, got.me, { role: String(req.query.role || 'student'), q: String(req.query.q || '').slice(0, 120) });
-  res.json({ school: publicOrg(core.orgs[got.me.orgId]), people: out.people.map(({ user: u, inClass }) => ({ id: u.id, name: `${u.firstName} ${u.lastName}`.trim(), email: u.email, role: u.role, avatarColor: u.avatarColor || null, ...avatarField(u), inClass })), total: out.total, more: out.more });
+  res.json({ school: publicOrg(core.orgs[got.me.orgId]), people: out.people.map(({ user: u, inClass }) => ({ id: u.id, name: `${u.firstName} ${u.lastName}`.trim(), email: emailOf(u), role: u.role, avatarColor: u.avatarColor || null, ...avatarField(u), inClass })), total: out.total, more: out.more });
 }));
 
 app.post('/api/classes/:id/school-people', requireAuth, ah(async (req, res) => {
@@ -2536,12 +2548,13 @@ async function deleteClassRecords(core, cls, { studentId } = {}) {
   await repo.deleteRecords('doc', { classId: cls.id, ...who });
   await repo.deleteRecords('session', { classId: cls.id, ...who });
   await repo.deleteRecords('research', { classId: cls.id, ...who });
-  if (studentId) return;
+  if (studentId) { await repo.deleteRecords('ltiscore', { classId: cls.id, studentId }); return; }
   for (const disc of await repo.listRecords('discussion', { classId: cls.id })) {
     for (const seg of disc.segments || []) if (seg.audio) await audioStorage.deleteAudio(seg.audio);
   }
   await repo.deleteRecords('discussion', { classId: cls.id });
   for (const a of await repo.listRecords('assignment', { classId: cls.id })) await repo.deleteRecords('feedback', { assignmentId: a.id });
+  for (const k of ['ltilink', 'ltiscore', 'lticontext']) await repo.deleteRecords(k, { classId: cls.id });
   await repo.deleteRecords('assignment', { classId: cls.id });
   await repo.deleteRecords('folder', { classId: cls.id });
   await repo.deleteRecords('announcement', { classId: cls.id });
@@ -2632,7 +2645,7 @@ app.get('/api/assignments/:id', requireAuth, ah(async (req, res) => {
   const classInfo = {
     id: cls.id, name: cls.name, color: classes.colorFor(cls), background: classes.publicBackground(cls), archived: !!cls.archived,
     teacher: { id: cls.teacherId, name: fullName(core.users[cls.teacherId]) }, teachers: publicTeachers(core, cls), isOwner: got.isOwner,
-    studentCount: cls.studentIds.length
+    studentCount: cls.studentIds.length, ...classPlace(core, cls)
   };
   if (got.isTeacher) Object.assign(classInfo, { joinCode: cls.joinCode, joinOpen: cls.joinOpen !== false, canManageStaff: classes.canManageStaff(cls, got.me.id), advisorCount: (cls.advisorIds || []).length });
   // The folders above it, top first, for the breadcrumb
@@ -3114,10 +3127,13 @@ app.post('/api/assignments/:id/live/action', requireAuth, ah(async (req, res) =>
     }
   }
   if (action === 'end-all-submit') {
+    const told = [];
     for (const d of (await repo.listRecords('doc', { assignmentId: a.id })).filter(d => who.includes(d.studentId) && d.status === 'in-progress')) {
       await repo.updateRecord('doc', d.id, x => { x.status = 'submitted'; x.submittedAt = new Date(t).toISOString(); x.lease = null; x.reopened = false; x.submittedBy = 'teacher'; });
+      told.push(d.id);
       changed++;
     }
+    await Promise.race([Promise.all(told.map(id => ltiScore(id))), new Promise(r => setTimeout(r, 4000))]);
   }
   res.json({ ok: true, changed });
 }));
@@ -3127,7 +3143,7 @@ async function deleteAssignmentRecords(core, a) {
     await repo.deleteRecords('opchunk', { docId: d.id });
     await deleteDocImages(d.id);
   }
-  for (const k of ['doc', 'session', 'research', 'feedback']) await repo.deleteRecords(k, { assignmentId: a.id });
+  for (const k of ['doc', 'session', 'research', 'feedback', 'ltilink', 'ltiscore']) await repo.deleteRecords(k, { assignmentId: a.id });
   for (const disc of await repo.listRecords('discussion', { assignmentId: a.id })) {
     for (const seg of disc.segments || []) if (seg.audio) await audioStorage.deleteAudio(seg.audio);
   }
@@ -3229,6 +3245,7 @@ async function afterSessionEnded(s, a) {
     if (d.lease?.sessionId === s.id) d.lease = null;
     if (autoSubmit && d.status !== 'submitted') { d.status = 'submitted'; d.submittedAt = s.endedAt || now(); d.reopened = false; d.autoSubmitted = true; }
   });
+  if (autoSubmit) { await ltiScore(s.docId); }
   if (autoSubmit) await repo.updateRecord('session', s.id, x => { if (!x.events.some(e => e.type === 'submit')) sessionsLib.addEvent(x, { t: Date.parse(x.endedAt || now()), type: 'submit', auto: true }); });
   await syncDocStats(s.docId);
 }
@@ -3628,6 +3645,7 @@ app.post('/api/write/:docId/submit', ah(async (req, res) => {
   }
   if (!list.some(s => s.state !== 'ended') && list[0]) await repo.updateRecord('session', list[0].id, x => { sessionsLib.addEvent(x, { t, type: 'submit', afterSession: true }); });
   const doc = await repo.updateRecord('doc', got.doc.id, d => { d.status = 'submitted'; d.submittedAt = new Date(t).toISOString(); d.reopened = false; d.lease = null; d.updatedAt = now(); delete d.submittedBy; });
+  await ltiScore(doc.id);
   const w = got.a.writing || {}, words = doc.stats?.words || 0;
   const warning = w.minWords && words < w.minWords ? `Submitted with ${words} words; the assignment asks for at least ${w.minWords}.`
     : w.maxWords && words > w.maxWords ? `Submitted with ${words} words; the assignment asks for at most ${w.maxWords}.` : null;
@@ -3647,6 +3665,7 @@ app.post('/api/write/:docId/unsubmit', ah(async (req, res) => {
     Object.assign(d, { status: 'in-progress', submittedAt: null, autoSubmitted: false, lease: null, unsubmits: (d.unsubmits || 0) + 1, updatedAt: now() });
   });
   if (list[0]) await repo.updateRecord('session', list[0].id, x => { sessionsLib.addEvent(x, { t, type: 'unsubmit', afterSession: true }); });
+  await ltiScore(doc.id);
   res.json({ doc: studentDocView(doc, null, { withFeedback: true }) });
 }));
 
@@ -3859,6 +3878,7 @@ app.post('/api/review/:docId/feedback', ah(async (req, res) => {
     if (b.returnToStudent) { d.status = 'returned'; d.returnedAt = now(); d.reopened = !!b.reopen; }
     else if (b.reopen === false && d.status === 'returned') d.reopened = false;
   });
+  await ltiScore(doc.id);
   res.json({ doc: { ...docView(doc), feedback: doc.feedback } });
 }));
 
@@ -3937,7 +3957,7 @@ app.post('/api/ext/token', requireAuth, ah(async (req, res) => {
   const iat = Date.now(), exp = iat + EXT_TOKEN_DAYS * 864e5;
   await repo.putRecord('exttoken', { id: tid, studentId: me.id, createdAt: new Date(iat).toISOString(), expiresAt: new Date(exp).toISOString(), userAgent: String(req.get('User-Agent') || '').slice(0, 200) });
   const token = sign(await getSessionSecret(), { uid: me.id, tid, iat, exp }, 'ext');
-  res.json({ token, user: { id: me.id, name: fullName(me), email: me.email, role: me.role }, expiresAt: new Date(exp).toISOString() });
+  res.json({ token, user: { id: me.id, name: fullName(me), email: emailOf(me), role: me.role }, expiresAt: new Date(exp).toISOString() });
 }));
 
 // Disconnect: revokes every extension token this person has
@@ -3954,7 +3974,7 @@ app.get('/api/ext/token/status', requireAuth, ah(async (req, res) => {
 
 app.get('/api/ext/me', extAuth, (req, res) => {
   const u = req.extUser;
-  res.json({ user: { id: u.id, name: fullName(u), email: u.email, role: u.role } });
+  res.json({ user: { id: u.id, name: fullName(u), email: emailOf(u), role: u.role } });
 });
 
 // The student's own document, for extension calls that name a docId
@@ -4507,6 +4527,14 @@ if (process.env.VISOR_DEV_LOGIN === '1' && !IS_PROD) {
     res.redirect('/');
   }));
 }
+
+// What an LMS (Schoology, Canvas, …) calls, and the school's connections to them:
+// lib/lti-routes.js. `ltiScore` is how the rest of the site says a student's work
+// changed, so the LMS's gradebook can follow.
+ltiHooks = ltiRoutes(app, {
+  repo, ah, HttpError, requireAuth, currentUser, signIn, meOrThrow, fullName, publicOrg, siteUrl, schoolFor, throttle, teacherClass, teacherAssignment,
+  classMaterials, termForClass, endClassSessions, sign, verify, getSecret: getSessionSecret
+});
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
 

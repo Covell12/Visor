@@ -2,7 +2,7 @@
 // Cloud Functions:
 //
 //   api        — the whole Express app (server.js). Firebase Hosting sends
-//                /api/**, /privacy and /terms here; everything else is served
+//                /api/**, /lti/**, /privacy and /terms here; everything else is served
 //                straight from public/.
 //   transcribe — runs when the api writes a job to visor_jobs: downloads the
 //                recording (or one segment of a class discussion), converts it

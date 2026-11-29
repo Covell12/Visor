@@ -457,6 +457,9 @@ function assignmentRightHtml() {
       ${a.dueAt || a.type !== 'discussion' ? `<div class="side-stat"><span>Due</span><b>${a.dueAt ? esc(vcDateTime(a.dueAt)) : 'No due date'}</b></div>` : ''}
       ${isTeacher && a.publishedAt ? `<div class="side-stat"><span>Published</span><b>${esc(vcDate(a.publishedAt))}</b></div>` : ''}
     </div>`);
+  // What an LMS's gradebook has been told (school-lms.js fills it in, if it's from one)
+  if (isTeacher && a.type === 'writing') { setTimeout(() => assignmentLmsLoad(a.id), 0); }
+  const lmsBox = isTeacher && a.type === 'writing' ? '<div id="asgLms"></div>' : '';
   if (!isTeacher) {
     if (a.type !== 'writing') return details;
     const d = ap.data.doc, st = d?.status || 'not-started';
@@ -476,7 +479,7 @@ function assignmentRightHtml() {
         <a class="side-stat" href="/a/${a.id}?tab=submissions" data-link onclick="event.preventDefault();assignmentTab('submissions')"><span class="sw"><i class="s-done"></i>Returned</span><b>${n('returned')}</b></a>
         <a class="side-stat" href="/a/${a.id}?tab=submissions" data-link onclick="event.preventDefault();assignmentTab('submissions')"><span class="sw"><i class="s-going"></i>In progress</span><b>${n('in-progress')}</b></a>
         <a class="side-stat" href="/a/${a.id}?tab=submissions" data-link onclick="event.preventDefault();assignmentTab('submissions')"><span class="sw"><i class="s-rest"></i>Not started</span><b>${n('not-started')}</b></a>
-      </div><div class="side-box-p" style="border-top:1px solid var(--line);padding-top:12px;"><button class="btn btn-ghost btn-sm" style="width:100%;justify-content:center;" onclick="assignmentTab('live')">${PI.live}Watch live</button></div>`)}${details}`;
+      </div><div class="side-box-p" style="border-top:1px solid var(--line);padding-top:12px;"><button class="btn btn-ghost btn-sm" style="width:100%;justify-content:center;" onclick="assignmentTab('live')">${PI.live}Watch live</button></div>`)}${lmsBox}${details}`;
   }
   if (a.type === 'group') {
     const groups = ap.data.groups || [];

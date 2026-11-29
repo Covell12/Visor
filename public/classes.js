@@ -1238,7 +1238,9 @@ function membersHtml() {
     <div class="card list-card">${c.pendingInvites.map(i => `<div class="list-row"><span class="grow mono small">${esc(i.email)}</span><span class="tiny muted">invited ${esc(timeAgo(i.invitedAt))}</span><button class="btn-icon" aria-label="Cancel invite for ${esc(i.email)}" data-email="${esc(i.email)}" onclick="removeInvite(this.dataset.email)">${I.x}</button></div>`).join('')}</div>
     <div class="tiny muted" style="margin-top:6px;">They join this class automatically when they create their Visor account with that email.</div>` : '';
   const codeLine = `class code <b class="mono">${esc(c.joinCode)}</b> · ${c.archived ? 'the class is archived, so the code doesn’t work' : c.joinOpen ? 'joining with the code is open' : 'joining with the code is closed (students you add still join)'}`;
+  if (c.fromLms) setTimeout(() => classLmsLoad(c.id), 0);
   return `${courseHead(c, 'People', { actions, sub: school ? `Add people from ${esc(school.name)}. For anyone else: ${codeLine}` : codeLine.replace(/^c/, 'C') })}
+    ${c.fromLms ? '<div id="classLms" class="callout class-lms"></div>' : ''}
     <h2 class="section-title people-h" style="margin-top:0;">Teachers <span class="muted">${teachers.length}</span></h2>
     ${teacherRows}
     <div class="tiny muted" style="margin-top:6px;">Everyone here can do all of the class’s teaching work. Only the owner can delete the class, and assistant teachers can’t add or remove teachers or advisors.</div>

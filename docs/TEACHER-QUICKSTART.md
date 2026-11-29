@@ -104,6 +104,10 @@ Home's **To review** box lists submitted work across your classes, oldest first.
 
 **Print / Save as PDF** prints the essay with an optional process summary page.
 
+## Visor in Schoology
+
+If your school has connected Schoology (Your School, then **LMS**; see [SCHOOLOGY.md](SCHOOLOGY.md)), add a writing assignment in your course with **Add Materials**, then **Visor**. Students open it there, already signed in, and it opens Visor in its own tab. When you return a score in Visor it goes to the Schoology gradebook. **Update class list** on the item, or in People, brings in the rest of the course. Students from Schoology show as **From your LMS** on Your School.
+
 ## What Visor won't tell you
 
 Visor never says an essay was "written by AI" or gives a probability. It shows what happened (what was typed, what was pasted and from where, when the student was away) and leaves the judgment to you. It also can't see a second device (a phone); the IT guide (`extension/docs/IT-GUIDE.md`) covers what schools can lock down.

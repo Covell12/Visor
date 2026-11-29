@@ -5,6 +5,7 @@ A writing and research platform for middle and high school classes. Students wri
 Visor shows what was measured (what was typed, pasted, from where, when, how long the student was away) and leaves the judgment to the teacher. It never labels writing as AI-generated or gives a probability. Gemini is used only to transcribe recordings and to write the group-project and discussion summaries, and every AI-written passage says so.
 
 **New in v7 (Visor Classroom):**
+- **Schoology and other LMSs (LTI 1.3):** teachers add Visor assignments to a course, students are signed in, scores go to the gradebook. Set up in Your School, then LMS; see [docs/SCHOOLOGY.md](docs/SCHOOLOGY.md) and [docs/LTI.md](docs/LTI.md).
 - **Classes:** create, rename, archive, delete; a join code (rotate it, close joining); add students by email, with invites for addresses that don't have an account yet (they join when they sign up); extra time per student; optional Google Classroom roster import.
 - **Assignments:** Writing (presets: *In-class essay (locked)* and *Homework essay (open)*), Group project, Discussion. Publish / unpublish, duplicate to another class.
 - **Visor Writer** (`/write/:id`): a Quill editor where every edit becomes an op the server applies to its own copy of the text; writing sessions with focus pauses, time limits, session windows, accommodations, paste rules, offline queueing, a lease so only one surface (the tab or the extension's side panel) writes at a time, and citations with Works Cited in MLA, APA or Chicago. Each source gets a reliability grade, A to D, with its reasons (`public/source-grade.js`: rules about the kind of site and whether it names an author and a date; no AI, nothing fetched).
@@ -128,6 +129,8 @@ Then open http://localhost:3000. Put `GEMINI_API_KEY` (and `SESSION_SECRET` if y
 |---|---|
 | `GOOGLE_CLIENT_ID`, `GOOGLE_API_KEY`, `GOOGLE_APP_ID` | Sign in with Google and the Drive picker (as before). |
 | `CLASSROOM_IMPORT=1` | Turns on **Import from Google Classroom** on a class's Students tab (needs `GOOGLE_CLIENT_ID`, and the Classroom API enabled for that OAuth client with the scopes `classroom.courses.readonly`, `classroom.rosters.readonly`, `classroom.profile.emails`). The browser gets the token from Google and sends only email addresses to Visor; the token never reaches the server. Off: the button is shown disabled with an explanation. |
+| `LTI_SCHOOLOGY_CLIENT_ID` | Optional. The client ID of a Visor app shared by every school in Schoology (a public listing). A school registering its own app doesn't need it. See [docs/LTI.md](docs/LTI.md). |
+| `LTI_ALLOW_LOCAL=1` | Tests and `scripts/lti-demo.js` only: lets Visor reach an LMS on this computer over http. Ignored on Firebase and in production. |
 | `VISOR_DEV_LOGIN=1` | Local only: `GET /dev/login?email=…`. Never works on Firebase. |
 | `GEMINI_BASE_URL`, `VERTEX_BASE_URL`, `DRIVE_API_BASE` | Point at stand-in services (tests). |
 | `VISOR_AUDIO_DIR`, `PGLITE_DIR` | Where local recordings and the embedded database go (tests use temp folders). |
