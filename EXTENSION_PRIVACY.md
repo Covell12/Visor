@@ -18,7 +18,7 @@ Fill in one line for each permission in `manifest.json`. Suggested wording for t
 | `activeTab` / `tabs` | Finds out which Google Doc or Slides file is open so its history can be measured. |
 | `storage` | Remembers the user's settings and the last project code they entered, on their own device. |
 | Host permission `https://docs.google.com/*` | Reads the open document's revision history to count who added and removed what. Only on Google Docs and Slides pages. |
-| Host permission for the Visor website (`https://YOUR-PROJECT.web.app/*`) | Sends the counted figures to the project the user chooses, when they click **Send to Website**. |
+| Host permission for the Visor website (`https://visor-ed.com/*`, matching `VISOR_WEB_URL` in the extension) | Sends the counted figures to the project the user chooses, when they click **Send to Website**. |
 | `identity` (if used) | _[fill in, or remove]_ |
 | _[any other]_ | _[fill in]_ |
 
@@ -48,13 +48,13 @@ Tick all three certifications. Each is true as long as the website keeps to its 
 
 Data sent to Visor is processed by Google Cloud (Firebase and Gemini through Vertex AI) as Visor's service provider. That counts as an approved use: it is needed to provide the extension's single purpose.
 
-Privacy policy URL: `https://YOUR-PROJECT.web.app/privacy`
+Privacy policy URL: `https://visor-ed.com/privacy`
 
 ## Store listing notice
 
 Add this to the end of the listing description:
 
-> **Privacy.** Visor reads the open document's history on your computer and counts who added, pasted and deleted how much. Nothing leaves your computer unless you click **Send to Website** and enter a class project code. Then only the counted figures, the document's title and link, and the editors' names and emails are sent to that project. The document's text never is. Visor is used by schools: for students under 13, the school agrees to its use in place of parents. No ads, no tracking, nothing sold. Full policy: https://YOUR-PROJECT.web.app/privacy · Notice for parents: https://YOUR-PROJECT.web.app/parents
+> **Privacy.** Visor reads the open document's history on your computer and counts who added, pasted and deleted how much. Nothing leaves your computer unless you click **Send to Website** and enter a class project code. Then only the counted figures, the document's title and link, and the editors' names and emails are sent to that project. The document's text never is. Visor is used by schools: for students under 13, the school agrees to its use in place of parents. No ads, no tracking, nothing sold. Full policy: https://visor-ed.com/privacy · Notice for parents: https://visor-ed.com/parents
 
 ## Students under 13
 
