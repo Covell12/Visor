@@ -73,8 +73,8 @@ button, input { font: inherit; }
 .lock-page .ch { display: inline-block; white-space: pre; transition: transform .6s cubic-bezier(.5,0,.9,.4), opacity .5s; transition-delay: calc(var(--d) * 1ms); }
 .lock[data-state=out] .ch { transform: translateY(calc(150px + var(--y) * 1px)) rotate(calc(var(--r) * 1deg)); opacity: 0; }
 .lock[data-state=in] .ch { transition-duration: .42s, .42s; transition-timing-function: cubic-bezier(.2,.9,.3,1); }
-.lock-gone { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 4px; opacity: 0; transition: opacity .25s; pointer-events: none; }
-.lock-gone b { font-size: 25px; letter-spacing: -.02em; }
+.lock-gone { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; gap: 8px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+.lock-gone b { font-size: 25px; line-height: 1.25; letter-spacing: -.02em; max-width: 17em; padding: 0 20px; text-wrap: balance; }
 .lock-gone span { color: var(--red); font-variant-numeric: tabular-nums; }
 .lock[data-state=out] .lock-gone { opacity: 1; transition-delay: .45s; }
 .lock-foot { display: flex; align-items: center; gap: 16px; padding: 13px 20px; border-top: 1px solid var(--line); min-height: 66px; font-size: 14.5px; color: var(--ink-2); }
