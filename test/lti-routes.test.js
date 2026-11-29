@@ -744,7 +744,8 @@ test('a page left open finds out what happened in the other tab', async () => {
   await stu.post(`/api/write/${doc.id}/sessions`, { surfaceId: 'tab', surf: 'tab' });
   await stu.post(`/api/write/${doc.id}/submit`);
   assert.strictEqual((await status(st.data.token)).doc.status, 'submitted');
-  assert.deepStrictEqual([(await status(t.data.token)).counts.submitted, (await status(t.data.token)).scores.sent], [1, 1]);
+  // Told it's handed in, which isn't a score
+  assert.deepStrictEqual([(await status(t.data.token)).counts.submitted, (await status(t.data.token)).scores.sent, (await status(t.data.token)).scores.scored], [1, 1, 0]);
   assert.strictEqual((await status(st.data.token)).counts, undefined, 'a student sees only their own');
   assert.strictEqual((await api('junk', '/lti/api/status')).status, 401);
   const teach = (await openTab(t.data.token)).client;
@@ -1045,7 +1046,7 @@ test('review 3: an installation that was forgotten, or moved to another school, 
   const back = await s.teach();
   assert.deepStrictEqual([back.data.scores.sent, back.data.scores.waiting, back.data.scores.failed], [0, 1, []]);
   const sent = (await api(back.data.token, '/lti/api/resend')).data;
-  assert.deepStrictEqual([sent.state.sent, sent.state.waiting, s.lms.scores.at(-1).scoreGiven], [1, 0, 3]);
+  assert.deepStrictEqual([sent.state.sent, sent.state.scored, sent.state.waiting, s.lms.scores.at(-1).scoreGiven], [1, 1, 0, 3]);
 });
 
 test('review 3: whatever a platform sends, the account list stays within its limit', async () => {

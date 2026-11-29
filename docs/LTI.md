@@ -73,6 +73,12 @@ The tests run the whole thing against a simulated LMS (`npm test`), and again on
 - Limits on launches count by address (`req.ip`, generous enough for a whole school). Behind Firebase Hosting that depends on the `X-Forwarded-For` it sends, which hasn't been checked in production.
 - An insider with an LMS administrator's help can still misuse that LMS: whoever installs an app there decides what it may read.
 
+## Tested with Moodle
+
+Moodle 5.3.1 on 2026-11-29, as "another LMS", in Chrome with third-party cookies blocked: connecting, adding an assignment through its picker (title, points and gradebook column), a student writing and submitting, scores (changed, decimal, and out of other points) reaching its gradebook, a class list of 120, students leaving, an imported course, 30 students opening, submitting and being graded at once, and an item deleted and added again (all 31 scores came back). No fault in Visor's side of the protocol was found.
+
+Moodle's own ways: a non-editing teacher is an Instructor when they open an item but a Learner in its class list, so they're also listed as a student in Visor. Its curl security settings block local addresses, which matters only for a test like this one.
+
 ## Records
 
 `ltikey` (each connection's signing key and the secret its account ids are made with, only in Firestore, which only the server reads), `ltiplatform`, `ltideployment`, `lticontext`, `ltilink`, `ltiscore`, and the short-lived `ltideep`, `lticode`, `ltinonce`, `ltidiag` (what a platform sent, without what was in it). Deleting a class or assignment clears its links and scores.

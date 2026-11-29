@@ -108,7 +108,7 @@
         box, message());
       const line = el('p', { class: 'muted small' });
       box.append(line);
-      const draw = s => { line.textContent = !s ? '' : s.gone ? `${d.lms} can’t find this item’s gradebook column, so scores are only in Visor. If the item was deleted there, add this assignment to your course again.` : s.off ? `The connection to ${d.lms} is off, so scores are only in Visor.` : !s.column ? `Scores stay in Visor: ${d.lms} didn’t give this item a gradebook column.` : `Gradebook in ${d.lms}: ${plural(s.sent, 'score')} sent${s.failed.length ? `, ${s.failed.length} couldn’t be sent` : ''}${s.waiting ? `, ${s.waiting} waiting` : ''}.`; };
+      const draw = s => { line.textContent = !s ? '' : s.gone ? `${d.lms} can’t find this item’s gradebook column, so scores are only in Visor. If the item was deleted there, add this assignment to your course again.` : s.off ? `The connection to ${d.lms} is off, so scores are only in Visor.` : !s.column ? `Scores stay in Visor: ${d.lms} didn’t give this item a gradebook column.` : `Gradebook in ${d.lms}: ${plural(s.scored, 'score')} sent${s.failed.length ? `, ${s.failed.length} couldn’t be sent` : ''}${s.waiting ? `, ${s.waiting} waiting` : ''}.`; };
       draw(s);
       if (s?.failed?.length || s?.waiting) box.append(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async e => { e.target.disabled = true; try { const r = await api('/lti/api/resend'); draw(r.state); say(r.sent ? 'Sent.' : 'Still couldn’t be sent. Visor will keep trying.'); } catch (err) { say(err.message, 'red'); } e.target.disabled = false; } }, 'Send again'));
       const sync = async (btn, quiet) => {

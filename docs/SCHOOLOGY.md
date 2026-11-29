@@ -4,12 +4,12 @@ Visor can run inside Schoology as an LTI 1.3 app. Teachers add Visor writing ass
 
 This page is for whoever sets it up. Teachers and students don't need it.
 
-**Not tested against a real Schoology yet.** Everything here was built to Schoology's published LTI 1.3 documentation and tested against a simulated Schoology (`scripts/lti-demo.js`, with real signatures, real HTTP and Chrome's third-party-cookie blocking on). Expect small surprises the first time. See [What to check first](#what-to-check-first).
+**Not tested against a real Schoology yet.** Everything here was built to Schoology's published LTI 1.3 documentation, and tested against a real Moodle 5.3.1 (the same standard) and a simulated Schoology, in Chrome with third-party cookies blocked. Expect small surprises the first time. See [What to check first](#what-to-check-first).
 
 ## Before you start
 
 - **You, the Visor side:** you're a facilitator of your school in Visor (Your School). If nobody is yet, use **Take it over** there.
-- **Someone, the Schoology side:** a system administrator, or someone with the *Develop apps* permission, in your Schoology. They create the app.
+- **Someone, the Schoology side:** a system administrator, or someone with the *Develop apps* permission, in your Schoology. They create the app. Nobody on the Visor side needs that permission. (No such person? See [SCHOOLOGY-LISTING.md](SCHOOLOGY-LISTING.md) for a test site of your own.)
 - **Your school's agreement:** Visor receives students' names, emails if you allow it, and courses from Schoology. Check that your district's student data rules allow it.
 
 ## 1. Get Visor's addresses
@@ -25,8 +25,8 @@ In Visor, go to **Your School**, then **LMS**. Choose **Schoology**, then **Get 
 ## 2. Create the app in Schoology
 
 1. Go to **App Center**, then **My Developer Apps**, then **Add App**.
-2. Fill in the basics: **Name** Visor, **Category** Technology, **Target Audience** Instructors and Students.
-3. **Type of App:** LTI 1.3 External Tool.
+2. Fill in the basics: **Name** Visor, **Category** Language Arts, **Recommended for** Instructors and Students, **Available for** *Only people in my school*.
+3. **Type of App:** LTI 1.3. Leave *Launch app in Schoology* on.
 4. **Can be installed for:** Courses. Turn on **Course Materials** and **External Tool**.
 5. **Configuration:** paste the OIDC Login Init URL and the Redirect URL. Choose **JWKS URL** and paste it. Set **Domain** to `visor-ed.com`.
 6. **LTI Advantage Extensions:** turn on **Assignment and Grade Services**, **Deep Linking** and **Names and Roles**.
@@ -77,6 +77,8 @@ In your first course, please check these. They depend on Schoology, and a simula
 | The frame opens, and **Start writing** opens a tab | If the frame is blank, look at the browser's console for a "frame-ancestors" message. If no tab opens, allow pop-ups for Schoology |
 | A submitted essay shows in the gradebook | "Submitted, not graded", or nothing until you grade it (Schoology may only show scores) |
 | A returned score arrives, out of the right points | `45 / 50` |
+| The new item has a gradebook column | If not: the item's gear, **Edit**, **Enable Grading**. Some apps' guides say it has to be turned on there |
+| **Tool Provider** in the item's **Edit** says Visor | If not, choose it. Schoology has been known to set another |
 | Schoology's due date appears in Visor after you open the item | If not, set it in Visor |
 | **Update class list** brings everyone | If not: Names and Roles isn't on, or names aren't shared |
 | In Your School, then LMS: **What it sends Visor** | Check marks for names, the gradebook and class lists after a teacher and a student have opened it |

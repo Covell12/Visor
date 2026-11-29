@@ -164,10 +164,10 @@ async function assignmentLmsLoad(id) {
   const waiting = v.waiting + v.failed.length;
   el.innerHTML = `<section class="side-box"><div class="side-box-h"><span>${esc(v.name)}</span></div><div class="side-box-b">
     ${v.points && v.column ? `<div class="side-stat"><span>Worth</span><b>${v.points} points</b></div>` : ''}
-    ${v.column ? `<div class="side-stat"><span>Gradebook</span><b>${vcPlural(v.sent, 'score')} sent</b></div>${waiting ? `<div class="side-stat"><span>Not sent yet</span><b>${waiting}</b></div>${v.gone ? `<p class="small muted">${esc(v.name)} can’t find this item’s column. Scores are still in Visor. If the item was deleted there, add this assignment to your course again.</p>` : ''}<button class="btn btn-ghost btn-sm" onclick="assignmentLmsResend('${id}')">Send again</button>` : ''}`
+    ${v.column ? `<div class="side-stat"><span>Gradebook</span><b>${vcPlural(v.scored, 'score')} sent</b></div>${waiting ? `<div class="side-stat"><span>Not sent yet</span><b>${waiting}</b></div>${v.gone ? `<p class="small muted">${esc(v.name)} can’t find this item’s column. Scores are still in Visor. If the item was deleted there, add this assignment to your course again.</p>` : ''}<button class="btn btn-ghost btn-sm" onclick="assignmentLmsResend('${id}')">Send again</button>` : ''}`
       : `<div class="small muted">${v.off ? `The connection to ${esc(v.name)} is off, so scores are only in Visor.` : 'This item has no gradebook column, so scores stay in Visor.'}</div>`}</div></section>`;
 }
 async function assignmentLmsResend(id) {
-  try { const r = await api(`/api/assignments/${id}/lms/resend`, { method: 'POST', body: {} }); toast(r.sent ? `${vcPlural(r.sent, 'score')} sent` : 'Still couldn’t be sent'); assignmentLmsLoad(id); }
+  try { const r = await api(`/api/assignments/${id}/lms/resend`, { method: 'POST', body: {} }); toast(r.sent ? 'Sent' : 'Still couldn’t be sent'); assignmentLmsLoad(id); }
   catch (e) { toast(e.message, 'err'); }
 }
