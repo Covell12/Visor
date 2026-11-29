@@ -1019,8 +1019,10 @@ app.post('/api/school/people/update', requireAuth, ah(async (req, res) => {
 app.post('/api/school/people/remove', requireAuth, ah(async (req, res) => {
   const { core, org } = await schoolToRun(req);
   const ids = new Set(Array.isArray(req.body?.ids) ? req.body.ids.map(String) : []);
-  // People from an LMS have no place on the list: they're kept out instead, all or none
-  const outOfLms = await ltiHooks.blockPeople(org.id, [...ids].filter(id => id.startsWith('u-')).map(id => id.slice(2)), meOrThrow(req, core).id);
+  // People from an LMS have no place on the list: they're kept out instead. Whether
+  // they can be is looked at first, and it's done last, so it's everyone or nobody.
+  const fromLmsIds = [...ids].filter(id => id.startsWith('u-')).map(id => id.slice(2));
+  ltiHooks.checkBlock(core, org.id, fromLmsIds);
   const leaving = (await schoolRoster(org.id)).people.filter(p => ids.has(p.id)).map(p => p.email);
   for (const u of membersOf(core, org).filter(x => leaving.includes(x.email))) {
     const owned = Object.values(core.classes).filter(c => c.orgId === org.id && c.teacherId === u.id && !c.archived).length;
@@ -1045,6 +1047,7 @@ app.post('/api/school/people/remove', requireAuth, ah(async (req, res) => {
   });
   for (const x of left) await endClassSessions(x.userId, x.classId);
   await syncFacilitators(org.id);
+  const outOfLms = await ltiHooks.blockPeople(org.id, fromLmsIds, meOrThrow(req, core).id);
   res.json({ removed: gone.length + outOfLms });
 }));
 
@@ -4565,9 +4568,9 @@ app.get('*', (req, res) => (INDEX_HTML ? res.type('html').send(INDEX_HTML) : res
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   const status = err.status || err.statusCode || (err.type === 'entity.too.large' ? 413 : 500);
-  if (status >= 500) console.error(err);
+  if (status >= 500) console.error(err.name === 'LtiError' ? `lti: ${err.code}` : err);
   const message = status === 413 ? 'That upload is too large.'
-    : (err instanceof HttpError || err.name === 'DriveError' || status < 500) ? err.message
+    : (err instanceof HttpError || err.name === 'DriveError' || err.name === 'LtiError' || status < 500) ? err.message
     : 'Something went wrong on the server. Try again in a moment.';
   res.status(status).json({ error: message, ...(err.data || {}) });
 });

@@ -106,7 +106,7 @@
         box, message());
       const line = el('p', { class: 'muted small' });
       box.append(line);
-      const draw = s => { line.textContent = !s ? '' : !s.column ? `Scores stay in Visor: ${d.lms} didn’t give this item a gradebook column.` : `Gradebook in ${d.lms}: ${plural(s.sent, 'score')} sent${s.failed.length ? `, ${s.failed.length} couldn’t be sent` : ''}${s.waiting ? `, ${s.waiting} waiting` : ''}.`; };
+      const draw = s => { line.textContent = !s ? '' : s.gone ? `${d.lms} can’t find this item’s gradebook column, so scores are only in Visor. If the item was deleted there, add this assignment to your course again.` : s.off ? `The connection to ${d.lms} is off, so scores are only in Visor.` : !s.column ? `Scores stay in Visor: ${d.lms} didn’t give this item a gradebook column.` : `Gradebook in ${d.lms}: ${plural(s.sent, 'score')} sent${s.failed.length ? `, ${s.failed.length} couldn’t be sent` : ''}${s.waiting ? `, ${s.waiting} waiting` : ''}.`; };
       draw(s);
       if (s?.failed?.length) box.append(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async e => { e.target.disabled = true; try { const r = await api('/lti/api/resend'); draw(r.state); say(r.sent ? 'Sent.' : 'Still couldn’t be sent. Visor will keep trying.'); } catch (err) { say(err.message, 'red'); } e.target.disabled = false; } }, 'Send again'));
       const sync = async (btn, quiet) => {
@@ -123,8 +123,12 @@
       if (d.syncDue && !autoSynced) { autoSynced = true; sync(null, true); }
     },
     copy() {
-      show(...head('This assignment is from another course'), el('p', { class: 'lti-lead' }, d.teacher ? (d.canCopy ? `“${d.assignment.title}” belongs to a different class in Visor. Make a copy in this class so your students can use it.` : 'It belongs to a class you don’t teach. Ask whoever made it, or choose another assignment.') : 'Your teacher needs to set this up for your class.'),
-        d.canCopy ? el('button', { class: 'btn btn-primary', type: 'button', onclick: async e => { e.target.disabled = true; try { await api('/lti/api/copy'); show(...head('Copied'), el('p', { class: 'lti-lead' }, `“${d.assignment.title}” is now in this class. Reload this page to open it.`)); } catch (err) { e.target.disabled = false; say(err.message, 'red'); } } }, 'Make a copy') : null, message());
+      // An item can be pointed at something else, which is all a teacher can do about one
+      // that came from a class they don't teach
+      if (d.teacher && !d.canCopy) return chooser('This assignment is from another course', 'It belongs to a class you don’t teach, so it can’t be opened or copied from here. Choose or make another for this item.');
+      show(...head('This assignment is from another course'), el('p', { class: 'lti-lead' }, d.teacher ? `“${d.assignment.title}” belongs to a different class in Visor. Make a copy in this class so your students can use it.` : 'Your teacher needs to set this up for your class.'),
+        d.canCopy ? el('button', { class: 'btn btn-primary', type: 'button', onclick: async e => { e.target.disabled = true; try { await api('/lti/api/copy'); show(...head('Copied'), el('p', { class: 'lti-lead' }, `“${d.assignment.title}” is now in this class. Reload this page to open it.`)); } catch (err) { e.target.disabled = false; say(err.message, 'red'); } } }, 'Make a copy') : null,
+        d.canCopy ? el('button', { class: 'linklike', type: 'button', onclick: () => chooser('Choose another assignment', 'This item will open it instead.') }, 'Use a different assignment') : null, message());
     },
     deep() { picker('Add a Visor assignment', 'Visor gives you an item to add to your course.', async (choice) => {
       const r = await api('/lti/api/deep-link', choice);
@@ -133,11 +137,15 @@
       document.body.append(f);
       f.submit();
     }); },
-    choose() { picker(d.gone ? 'That assignment isn’t in Visor anymore' : 'Choose an assignment', 'This item isn’t pointing at a Visor assignment yet.', async choice => {
+    choose() { chooser(d.gone ? 'That assignment isn’t in Visor anymore' : 'Choose an assignment', 'This item isn’t pointing at a Visor assignment yet.'); }
+  };
+  // Says which assignment this item opens
+  function chooser(title, lead) {
+    picker(title, lead, async choice => {
       const r = await api('/lti/api/choose', choice);
       show(...head('Ready'), el('p', { class: 'lti-lead' }, `“${r.assignment.title}” is what this item opens now. Reload this page to open it.`));
-    }); }
-  };
+    });
+  }
 
   // ── picking or making an assignment ─────────────────────────────────────
   function picker(title, lead, submit) {

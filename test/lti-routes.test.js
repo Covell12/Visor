@@ -802,7 +802,13 @@ test('review: a key one school registered is no use to another’s LMS', async (
   await signup(f, 'teacher', 'Eve', { schoolName: `Evil ${++n}` });
   const draft = (await f.post('/api/school/lms', { lms: 'other' })).data.platform;
   evil.loginUrl = draft.urls.login; evil.toolJwks = draft.urls.jwks;
-  assert.strictEqual((await f.patch(`/api/school/lms/${draft.id}`, { ...evil.config(), clientId: victim.lms.clientId, tokenUrl: `${victim.lms.base}/token` })).status, 200);
+  const asking = { ...evil.config(), clientId: victim.lms.clientId };
+  const mixed = await f.patch(`/api/school/lms/${draft.id}`, { ...asking, tokenUrl: `${victim.lms.base}/token` });
+  assert.deepStrictEqual([mixed.status, /same site/.test(mixed.data.error)], [400, true], 'one LMS’s keys can’t be used with another’s tokens');
+  assert.strictEqual((await f.patch(`/api/school/lms/${draft.id}`, { ...asking, authUrl: `${victim.lms.base}/auth`, tokenUrl: `${victim.lms.base}/token` })).status, 400);
+  assert.strictEqual((await f.patch(`/api/school/lms/${draft.id}`, asking)).status, 200);
+  // (Even if it had been saved that way)
+  await repo.updateRecord('ltiplatform', draft.id, p => { p.tokenUrl = `${victim.lms.base}/token`; });
   const mk = (o = {}) => launch(base, evil, { user: evil.user('eve', 'teacher'), link: item('r1'), nrps: true, ...o });
   const pend = await launch(base, evil, { user: evil.user('eve', 'teacher'), link: item('r1') });
   await f.post(`/api/lti/connect/${pend.data.connect.split('/').pop()}`);
@@ -983,28 +989,193 @@ test('review: one dead column doesn’t hold up another, and a new one gets what
     await c.post(`/api/write/${d.id}/submit`);
     return d.id;
   };
-  const deadLink = async () => (await repo.listRecords('ltilink', { assignmentId: s.assignmentId })).find(l => l.lineitem === `${s.lms.base}/li/gone`);
+  const state = async () => { const r = (await teach.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms; return [r.sent, r.failed.length, r.gone]; };
   const ids = [await doc('a1')];
   assert.deepStrictEqual(s.lms.scores.map(x => x.lineitem), ['/li/li1'], 'the live column got it');
-  assert.strictEqual((await deadLink()).canScore, true, 'one student not found there isn’t the column’s fault');
   ids.push(await doc('a2'));
-  assert.strictEqual((await deadLink()).canScore, true);
+  assert.deepStrictEqual(await state(), [0, 2, false], 'two students not found there could be theirs alone');
   ids.push(await doc('a3'));
-  assert.deepStrictEqual([(await deadLink()).canScore, s.lms.scores.length], [false, 3], 'three is: it’s left alone, and every live score arrived');
-  const tries = s.lms.deadTries;
+  assert.strictEqual(s.lms.scores.length, 3, 'every live score arrived');
+  assert.deepStrictEqual(await state(), [3, 0, false], 'nobody’s left as failed by a column that’s gone');
   await teach.post(`/api/review/${ids[0]}/feedback`, { score: 9, outOf: 10, returnToStudent: true });
-  assert.deepStrictEqual([s.lms.deadTries, s.lms.scores.at(-1).scoreGiven], [tries, 9], 'and not tried again');
-  assert.deepStrictEqual((await teach.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms.failed, [], 'nobody’s left as failed by a column that’s gone');
+  assert.strictEqual(s.lms.scores.at(-1).scoreGiven, 9);
   // A column added later is sent what's already been returned
   s.lms.scores.length = 0;
   await s.teach({ link: item('later'), ags: ags(s.lms, 'later') });
   await new Promise(r => setTimeout(r, 900));
   assert.deepStrictEqual(s.lms.scores.filter(x => x.lineitem === '/li/later').length, 3);
-  // Asked for, the dead one gets another chance, and a fixed one works again
+  // Nothing was given up on: a column that comes back gets everything
   s.lms.gone = new Set();
   await teach.post(`/api/assignments/${s.assignmentId}/lms/resend`);
-  assert.strictEqual((await deadLink()).canScore, true);
-  assert.ok(s.lms.scores.some(x => x.lineitem === '/li/gone'));
+  assert.strictEqual(s.lms.scores.filter(x => x.lineitem === '/li/gone').length, 3);
+});
+
+test('review 3: an installation that was forgotten, or moved to another school, is told nothing', async () => {
+  const s = await course();
+  const open = async name => { const c = (await openTab((await s.open({ user: s.lms.user(name, 'student') })).data.token)).client, d = (await c.get(`/api/write/${s.assignmentId}`)).data.doc; await c.post(`/api/write/${d.id}/sessions`, { surfaceId: 'tab', surf: 'tab' }); await c.post(`/api/write/${d.id}/submit`); return d; };
+  const d = await open('sam');
+  await s.teach();
+  assert.strictEqual(s.lms.scores.length, 1);
+  const dep = (await repo.listRecords('ltideployment', { projectId: s.platform.id }))[0];
+  assert.strictEqual((await s.f.del(`/api/school/lms/${s.platform.id}/deployments/${dep.id}`)).status, 200);
+  // The school’s own facilitator takes the class over, and grades what’s there
+  const { classId } = await repo.getRecord('assignment', s.assignmentId);
+  await repo.withCore(c => { c.classes[classId].teacherId = s.fu.id; });
+  const grade = score => s.f.post(`/api/review/${d.id}/feedback`, { score, outOf: 10, returnToStudent: true });
+  assert.strictEqual((await grade(1)).status, 200);
+  await s.f.post(`/api/assignments/${s.assignmentId}/lms/resend`);
+  assert.strictEqual(s.lms.scores.length, 1, 'nothing, once it’s been forgotten');
+  const box = (await s.f.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms;
+  assert.deepStrictEqual([box.off, box.column, box.failed], [true, false, []], 'and it isn’t shown as failing');
+  // Linked again, to another school: still nothing for the first one’s class
+  await repo.updateRecord('ltideployment', dep.id, x => { Object.assign(x, { status: 'linked', orgId: 'somewhere-else', classId: 'somewhere-else' }); });
+  await grade(2);
+  await s.f.post(`/api/assignments/${s.assignmentId}/lms/resend`);
+  assert.strictEqual(s.lms.scores.length, 1, 'nor when it’s another school’s');
+  // Back with its own school, it gets what’s true now
+  await repo.updateRecord('ltideployment', dep.id, x => { Object.assign(x, { status: 'linked', orgId: s.orgId, classId: s.orgId }); });
+  await s.f.post(`/api/assignments/${s.assignmentId}/lms/resend`);
+  assert.deepStrictEqual([s.lms.scores.length, s.lms.scores.at(-1).scoreGiven], [2, 2]);
+  // A connection that’s off is told nothing either
+  await s.f.patch(`/api/school/lms/${s.platform.id}`, { status: 'disconnected' });
+  await grade(3);
+  assert.strictEqual(s.lms.scores.length, 2);
+});
+
+test('review 3: whatever a platform sends, the account list stays within its limit', async () => {
+  const s = await course(), { LIMITS } = require('../lib/lti-service'), zlib = require('zlib'), was = LIMITS.coreBytes;
+  const t = await s.teach(), kids = mail => Array.from({ length: 60 }, (_, i) => ({ user_id: `e${i}`, roles: ['Learner'], given_name: `F${i}`, family_name: 'L', name: `F${i} L`, status: 'Active', ...(mail ? { email: `${require('crypto').randomBytes(35).toString('hex')}@s.test` } : {}) }));
+  s.lms.pageSize = 100;
+  s.lms.members = kids();
+  assert.strictEqual((await api(t.data.token, '/lti/api/sync')).data.added, 60);
+  const size = async () => zlib.gzipSync(JSON.stringify(await repo.readCore())).length;
+  LIMITS.coreBytes = (await size()) + 500;
+  try {
+    s.lms.members = kids(true);
+    const r = await api((await s.teach()).data.token, '/lti/api/sync');
+    assert.deepStrictEqual([r.status, /can’t take more people/.test(r.data.error)], [503, true], JSON.stringify(r.data));
+    assert.ok(await size() <= LIMITS.coreBytes, 'and nothing was kept of it');
+    // Taking people out still works when it’s full: it makes room
+    s.lms.members = kids().slice(0, 58);
+    LIMITS.coreBytes = 1;
+    const less = (await api((await s.teach()).data.token, '/lti/api/sync'));
+    assert.deepStrictEqual([less.status, less.data.removed], [200, 2], JSON.stringify(less.data));
+  } finally { LIMITS.coreBytes = was; }
+});
+
+test('review 3: people from an LMS and people on the list go together or not at all', async () => {
+  const s = await course();
+  await s.open();
+  const core = await repo.readCore(), sam = Object.values(core.users).find(u => u.lms?.sub === 'sam' && u.lms.platformId === s.platform.id);
+  const fay = (await s.f.get('/api/school')).data.people.find(p => p.email === s.fu.email);
+  assert.ok(fay, 'the facilitator is on the list');
+  const r = await s.f.post('/api/school/people/remove', { ids: [`u-${sam.id}`, fay.id] });
+  assert.strictEqual(r.status, 409, 'the last facilitator can’t go');
+  assert.strictEqual((await repo.readCore()).users[sam.id].orgId, s.orgId, 'so neither does the student');
+  // Someone from a connection that’s gone: out, and no key is made for it again
+  await s.f.patch(`/api/school/lms/${s.platform.id}`, { status: 'disconnected' });
+  assert.strictEqual((await (await s.teach()).status), 403);
+  const ada = Object.values(core.users).find(u => u.lms?.sub === 'ada' && u.lms.platformId === s.platform.id);
+  const { classId } = await repo.getRecord('assignment', s.assignmentId);
+  await repo.withCore(c => { c.classes[classId].teacherId = s.fu.id; if (c.classes[classId].coTeacherIds) c.classes[classId].coTeacherIds = c.classes[classId].coTeacherIds.filter(x => x !== ada.id); });
+  assert.strictEqual((await s.f.get(`/api/classes/${classId}/lms`)).data.lms.canSync, false, 'and a class list can’t be asked for');
+  assert.strictEqual((await s.f.del(`/api/school/lms/${s.platform.id}`)).status, 200);
+  assert.strictEqual((await s.f.post('/api/school/people/remove', { ids: [`u-${sam.id}`] })).data.removed, 1);
+  assert.strictEqual(await repo.getRecord('ltikey', s.platform.id), null);
+  assert.strictEqual((await s.f.get(`/api/classes/${classId}/lms`)).data.lms.canSync, false);
+});
+
+test('review 3: an item from someone else’s class can be pointed at one of your own', async () => {
+  const s = await course();
+  const ctx = { id: 'c-other', title: 'English 10: Period 9' };
+  const t = await s.teach({ user: s.lms.user('bob', 'teacher'), context: ctx, link: item('r-other') });
+  assert.deepStrictEqual([t.data.view, t.data.canCopy, t.data.list, t.data.assignment], ['copy', false, [], null], 'nothing about the assignment is shown');
+  assert.strictEqual((await api(t.data.token, '/lti/api/copy')).status, 403);
+  const r = await api(t.data.token, '/lti/api/choose', { choice: 'new', form: { preset: 'homework', title: 'Bob’s own', points: 10 } });
+  assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+  const again = await s.teach({ user: s.lms.user('bob', 'teacher'), context: ctx, link: item('r-other') });
+  assert.deepStrictEqual([again.data.view, again.data.assignment.title], ['teacher', 'Bob’s own']);
+  const kid = await s.open({ user: s.lms.user('kay', 'student'), context: ctx, link: item('r-other') });
+  assert.deepStrictEqual([kid.data.view, kid.data.assignment.title], ['student', 'Bob’s own']);
+  // A student with that page gets nothing from it
+  const st = await s.open({ user: s.lms.user('kay', 'student'), context: ctx, link: item('r-third') });
+  assert.strictEqual(st.data.view, 'copy');
+  assert.strictEqual((await api(st.data.token, '/lti/api/choose', { choice: 'new', form: { title: 'x' } })).status, 403);
+});
+
+test('review 3: one odd answer doesn’t take every teacher off a class', async () => {
+  const s = await course();
+  const t = await s.teach();
+  for (const x of ['bob', 'cat', 'dan', 'eve']) await launch(base, s.lms, { user: s.lms.user(x, 'teacher'), link: item('r1') });
+  const mk = (id, role) => ({ user_id: id, roles: [role], given_name: id, family_name: 'T', name: `${id} T`, status: 'Active' });
+  s.lms.members = [mk('p1', 'Learner'), mk('ada', 'Instructor')];
+  assert.strictEqual((await api(t.data.token, '/lti/api/sync')).data.staffOut, 0, 'all four at once is a bad answer');
+  s.lms.members = [mk('p1', 'Learner'), ...['ada', 'bob', 'cat'].map(x => mk(x, 'Instructor'))];
+  assert.strictEqual((await api((await s.teach()).data.token, '/lti/api/sync')).data.staffOut, 2, 'two of four isn’t');
+});
+
+test('review 3: a sender that died with work still to do is picked up again', async () => {
+  const s = await course();
+  const teach = (await openTab((await s.teach()).data.token)).client;
+  const c = (await openTab((await s.open()).data.token)).client, d = (await c.get(`/api/write/${s.assignmentId}`)).data.doc;
+  await c.post(`/api/write/${d.id}/sessions`, { surfaceId: 'tab', surf: 'tab' });
+  await c.post(`/api/write/${d.id}/submit`);
+  const before = s.lms.scores.length, link = (await repo.listRecords('ltilink', { assignmentId: s.assignmentId }))[0];
+  // It had sent something older after losing its place, and stopped before sending again
+  await repo.updateRecord('ltiscore', d.id, x => { x.redo = [link.id]; x.again = true; x.lock = null; });
+  await teach.get(`/api/assignments/${s.assignmentId}/lms`);
+  await new Promise(r => setTimeout(r, 300));
+  assert.strictEqual(s.lms.scores.length, before + 1, 'sent again');
+  const rec = await repo.getRecord('ltiscore', d.id);
+  assert.deepStrictEqual([rec.again, rec.redo, rec.lock], [false, [], null]);
+});
+
+test('review 3: students the LMS doesn’t know never stop anyone else’s grades', async () => {
+  const s = await course();
+  const t = await s.teach(), teach = (await openTab(t.data.token)).client;
+  const doc = async name => {
+    const c = (await openTab((await s.open({ user: s.lms.user(name, 'student') })).data.token)).client, d = (await c.get(`/api/write/${s.assignmentId}`)).data.doc;
+    await c.post(`/api/write/${d.id}/sessions`, { surfaceId: 'tab', surf: 'tab' });
+    return { c, d, name };
+  };
+  const all = [];
+  for (const name of ['x1', 'x2', 'x3', 'x4', 'b1', 'b2', 'b3', 'b4', 'b5']) all.push(await doc(name));
+  s.lms.unknown = new Set(['x1', 'x2', 'x3', 'x4']);
+  for (const x of all) await x.c.post(`/api/write/${x.d.id}/submit`);
+  assert.deepStrictEqual(s.lms.scores.map(x => x.userId).sort(), ['b1', 'b2', 'b3', 'b4', 'b5'], 'the rest are all there');
+  let r = (await teach.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms;
+  assert.deepStrictEqual([r.column, r.gone, r.sent, r.failed.length], [true, false, 5, 4]);
+  // Dropped from the class, they aren't failures any more, and aren't told about again
+  const tries = s.lms.deadTries || 0;
+  const { classId } = await repo.getRecord('assignment', s.assignmentId);
+  for (const x of all.slice(0, 4)) assert.strictEqual((await teach.del(`/api/classes/${classId}/students/${(await repo.getRecord('doc', x.d.id)).studentId}`)).status, 200);
+  await teach.post(`/api/assignments/${s.assignmentId}/lms/resend`);
+  r = (await teach.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms;
+  assert.deepStrictEqual([r.sent, r.failed.length, s.lms.deadTries || 0], [5, 0, tries]);
+});
+
+test('review 3: a deleted item’s column is said to be gone, and not before', async () => {
+  const s = await course();
+  const t = await s.teach(), teach = (await openTab(t.data.token)).client;
+  const docs = [];
+  for (const name of ['g1', 'g2', 'g3', 'g4']) {
+    const c = (await openTab((await s.open({ user: s.lms.user(name, 'student') })).data.token)).client, d = (await c.get(`/api/write/${s.assignmentId}`)).data.doc;
+    await c.post(`/api/write/${d.id}/sessions`, { surfaceId: 'tab', surf: 'tab' });
+    await c.post(`/api/write/${d.id}/submit`);
+    docs.push(d.id);
+  }
+  const state = async () => { const r = (await teach.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms; return [r.column, r.sent, r.failed.length, r.gone]; };
+  assert.deepStrictEqual(await state(), [true, 4, 0, false]);
+  s.lms.gone = new Set(['/li/li1']);
+  for (const id of docs.slice(0, 3)) await teach.post(`/api/review/${id}/feedback`, { score: 5, outOf: 10, returnToStudent: true });
+  assert.deepStrictEqual(await state(), [true, 1, 3, true], 'scores went there before, and nothing since');
+  assert.strictEqual((await api(t.data.token, '/lti/api/status')).data.scores.gone, true, 'the page in the course says so too');
+  // Added again through Add Materials: a new item, with everything in it
+  s.lms.scores.length = 0;
+  await s.teach({ link: item('again'), ags: ags(s.lms, 'again') });
+  await new Promise(r => setTimeout(r, 900));
+  assert.strictEqual(s.lms.scores.filter(x => x.lineitem === '/li/again').length, 4);
+  assert.deepStrictEqual(await state(), [true, 4, 0, false]);
 });
 
 test('review: a refused token, or one student who’s left, doesn’t stop anyone’s grades', async () => {
@@ -1107,7 +1278,7 @@ test('review 2: a launch comes back to one connection’s own address, and only 
 test('review 2: a connection that’s been used can’t be pointed somewhere else', async () => {
   const s = await course();
   const p = s.platform, put = b => s.f.patch(`/api/school/lms/${p.id}`, { ...s.lms.config(), ...b });
-  for (const b of [{ clientId: 'other' }, { issuer: 'https://evil.test' }, { authUrl: 'https://evil.test/a' }, { tokenUrl: 'https://evil.test/t' }, { jwksUrl: 'https://evil.test/k' }]) assert.strictEqual((await put(b)).status, 409, JSON.stringify(b));
+  for (const b of [{ clientId: 'other' }, { issuer: 'https://evil.test' }, { tokenUrl: `${s.lms.base}/else` }, { authUrl: 'https://evil.test/a', tokenUrl: 'https://evil.test/t', jwksUrl: 'https://evil.test/k' }]) assert.strictEqual((await put(b)).status, 409, JSON.stringify(b));
   assert.strictEqual((await put({ name: 'Renamed' })).status, 200, 'a name may');
   // Before it's been used, it can
   const fresh = await register2(s);
@@ -1269,7 +1440,13 @@ test('review 2: the document can’t be filled by long names, and a connection c
     const long = await launch(base, s.lms, { user: s.lms.user('sam', 'student', { given: 'X'.repeat(60), family: 'Y'.repeat(60) }), link: item('r1') });
     const u = Object.values((await repo.readCore()).users).find(x => x.lms?.sub === 'sam' && x.lms.platformId === s.platform.id);
     assert.ok(`${u.firstName}${u.lastName}`.length < 60, 'a longer name isn’t taken up when it’s full');
-    assert.ok(long.status < 500);
+    assert.strictEqual(long.status, 200, 'and someone already in the class still gets in');
+    // The same for an address, and for someone new
+    const mail = await launch(base, s.lms, { user: { ...s.lms.user('sam', 'student', { given: 'Sam', family: 'Jones' }), email: `${'m'.repeat(80)}@school.test` }, link: item('r1') });
+    const u2 = Object.values((await repo.readCore()).users).find(x => x.lms?.sub === 'sam' && x.lms.platformId === s.platform.id);
+    assert.deepStrictEqual([mail.status, /^m{80}/.test(u2.lms.email || '')], [200, false], 'nor is a longer address');
+    const kid = await launch(base, s.lms, { user: s.lms.user('brandnew', 'student'), link: item('r1') });
+    assert.deepStrictEqual([kid.data.view, kid.data.code], ['notice', 'full']);
   } finally { LIMITS.coreBytes = was; }
   const big = await launch(base, s.lms, { user: { ...s.lms.user('mailer', 'student'), email: `${'a'.repeat(120)}@school.test` }, link: item('r1') });
   assert.ok(big.status < 500);

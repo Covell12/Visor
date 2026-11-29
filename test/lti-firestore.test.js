@@ -66,9 +66,10 @@ test('firestore: a score is told once, and kept for later when it can’t be', a
   const { repo, svc } = make();
   const platform = { id: 'pb', orgId: 'o1', lms: 'other', name: 'Sch', status: 'active', tokenUrl: 'https://lms.test/t', clientId: 'c2' };
   await repo.putRecord('ltiplatform', platform);
-  await repo.withCore(c => { c.users.u1 = { id: 'u1', firstName: 'A', lastName: 'B', role: 'student', lms: { platformId: platform.id, sub: 'sam' } }; });
+  await repo.withCore(c => { c.users.u1 = { id: 'u1', firstName: 'A', lastName: 'B', role: 'student', lms: { platformId: platform.id, sub: 'sam' } }; c.classes.k1 = { id: 'k1', orgId: 'o1', studentIds: ['u1'] }; });
+  await repo.putRecord('ltideployment', { id: 'dp1', platformId: platform.id, orgId: 'o1', status: 'linked' });
   await repo.putRecord('assignment', { id: 'a1', classId: 'k1', lmsPoints: 50 });
-  await repo.putRecord('ltilink', { id: 'l1', platformId: platform.id, assignmentId: 'a1', classId: 'k1', lineitem: 'https://lms.test/li', canScore: true });
+  await repo.putRecord('ltilink', { id: 'l1', platformId: platform.id, depId: 'dp1', assignmentId: 'a1', classId: 'k1', lineitem: 'https://lms.test/li', canScore: true });
   await repo.putRecord('doc', { id: 'd1', assignmentId: 'a1', classId: 'k1', studentId: 'u1', status: 'submitted' });
   let posts = 0, fail = false;
   svc.services.postScore = async () => { posts++; if (fail) throw new Error('down'); };
@@ -89,9 +90,10 @@ test('firestore: a score is told once, and kept for later when it can’t be', a
 test('firestore: what’s told is dated when the essay was read, not when it was sent', async () => {
   const { repo, svc } = make();
   await repo.putRecord('ltiplatform', { id: 'pc', orgId: 'o1', status: 'active' });
-  await repo.withCore(c => { c.users.u1 = { id: 'u1', firstName: 'A', lastName: 'B', role: 'student', lms: { platformId: 'pc', sub: 'sam' } }; });
+  await repo.withCore(c => { c.users.u1 = { id: 'u1', firstName: 'A', lastName: 'B', role: 'student', lms: { platformId: 'pc', sub: 'sam' } }; c.classes.k1 = { id: 'k1', orgId: 'o1', studentIds: ['u1'] }; });
+  await repo.putRecord('ltideployment', { id: 'dp1', platformId: 'pc', orgId: 'o1', status: 'linked' });
   await repo.putRecord('assignment', { id: 'a1', classId: 'k1', lmsPoints: 50 });
-  await repo.putRecord('ltilink', { id: 'l1', platformId: 'pc', assignmentId: 'a1', classId: 'k1', lineitem: 'https://lms.test/li', canScore: true });
+  await repo.putRecord('ltilink', { id: 'l1', platformId: 'pc', depId: 'dp1', assignmentId: 'a1', classId: 'k1', lineitem: 'https://lms.test/li', canScore: true });
   await repo.putRecord('doc', { id: 'd1', assignmentId: 'a1', classId: 'k1', studentId: 'u1', status: 'submitted' });
   // The call stalls after reading the essay: Cloud Run can stop it here
   const list = repo.listRecords, posted = [];
