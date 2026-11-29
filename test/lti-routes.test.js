@@ -1072,6 +1072,13 @@ test('review 3: people from an LMS and people on the list go together or not at 
   const r = await s.f.post('/api/school/people/remove', { ids: [`u-${sam.id}`, fay.id] });
   assert.strictEqual(r.status, 409, 'the last facilitator can’t go');
   assert.strictEqual((await repo.readCore()).users[sam.id].orgId, s.orgId, 'so neither does the student');
+  // Nor the other way about: an LMS teacher who owns a class, with someone on the list
+  await s.f.post('/api/school/people', { people: [{ email: `listed${n}@lti.test`, name: 'Listed Person', role: 'teacher' }] });
+  const listed = async () => (await s.f.get('/api/school')).data.people.find(p => p.email === `listed${n}@lti.test`);
+  const owner = Object.values(core.users).find(u => u.lms?.sub === 'ada' && u.lms.platformId === s.platform.id), on = await listed();
+  assert.ok(on);
+  assert.strictEqual((await s.f.post('/api/school/people/remove', { ids: [on.id, `u-${owner.id}`] })).status, 409);
+  assert.ok(await listed(), 'still on the list');
   // Someone from a connection that’s gone: out, and no key is made for it again
   await s.f.patch(`/api/school/lms/${s.platform.id}`, { status: 'disconnected' });
   assert.strictEqual((await (await s.teach()).status), 403);
@@ -1101,6 +1108,20 @@ test('review 3: an item from someone else’s class can be pointed at one of you
   const st = await s.open({ user: s.lms.user('kay', 'student'), context: ctx, link: item('r-third') });
   assert.strictEqual(st.data.view, 'copy');
   assert.strictEqual((await api(st.data.token, '/lti/api/choose', { choice: 'new', form: { title: 'x' } })).status, 403);
+});
+
+test('review 3: an item pointed at a different assignment gets that one’s scores', async () => {
+  const s = await course();
+  const c = (await openTab((await s.open()).data.token)).client, d = (await c.get(`/api/write/${s.assignmentId}`)).data.doc;
+  await c.post(`/api/write/${d.id}/sessions`, { surfaceId: 'tab', surf: 'tab' });
+  await c.post(`/api/write/${d.id}/submit`);
+  const t = await teacherLaunch(s, { link: item('r-plain'), ags: ags(s.lms, 'plain') });
+  assert.strictEqual(t.data.view, 'choose');
+  assert.strictEqual((await api(t.data.token, '/lti/api/choose', { choice: 'new', form: { preset: 'homework', title: 'Not this one' } })).status, 200);
+  assert.strictEqual(s.lms.scores.filter(x => x.lineitem === '/li/plain').length, 0);
+  assert.strictEqual((await api(t.data.token, '/lti/api/choose', { choice: 'existing', assignmentId: s.assignmentId })).status, 200);
+  await new Promise(r => setTimeout(r, 700));
+  assert.deepStrictEqual(s.lms.scores.filter(x => x.lineitem === '/li/plain').map(x => x.activityProgress), ['Submitted']);
 });
 
 test('review 3: one odd answer doesn’t take every teacher off a class', async () => {
@@ -1146,12 +1167,13 @@ test('review 3: students the LMS doesn’t know never stop anyone else’s grade
   let r = (await teach.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms;
   assert.deepStrictEqual([r.column, r.gone, r.sent, r.failed.length], [true, false, 5, 4]);
   // Dropped from the class, they aren't failures any more, and aren't told about again
-  const tries = s.lms.deadTries || 0;
   const { classId } = await repo.getRecord('assignment', s.assignmentId);
   for (const x of all.slice(0, 4)) assert.strictEqual((await teach.del(`/api/classes/${classId}/students/${(await repo.getRecord('doc', x.d.id)).studentId}`)).status, 200);
+  s.lms.unknown = new Set(); // (it would take them now)
   await teach.post(`/api/assignments/${s.assignmentId}/lms/resend`);
+  assert.strictEqual((await teach.post(`/api/review/${all[0].d.id}/feedback`, { score: 5, outOf: 10, returnToStudent: true })).status, 200, 'what they wrote can still be graded');
   r = (await teach.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms;
-  assert.deepStrictEqual([r.sent, r.failed.length, s.lms.deadTries || 0], [5, 0, tries]);
+  assert.deepStrictEqual([r.sent, r.failed.length, s.lms.scores.length], [5, 0, 5]);
 });
 
 test('review 3: a deleted item’s column is said to be gone, and not before', async () => {

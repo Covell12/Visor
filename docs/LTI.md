@@ -51,16 +51,17 @@ The tests run the whole thing against a simulated LMS (`npm test`), and again on
 | A forged or altered launch | Signature, issuer, audience, RS256 only |
 | A replayed launch | The nonce is used once, in a transaction |
 | A launch for another app or school | Audience; its own login address; deployment must be linked to this school |
-| One school's connection using another's LMS | Separate signing keys; known LMSs' addresses can't be entered as another's |
+| One school's connection using another's LMS | Separate signing keys and redirect addresses; known LMSs' addresses can't be entered as another's; and an LMS's sign-in, token and key addresses must be on one host, so keys from one place can't be paired with tokens from another |
 | A launch from another assignment's course | The assignment must be in the launching course's class. An item naming another class's assignment shows nothing about it |
 | Someone signing in as you through a page (login CSRF) | `/lti/open` needs our own page's Origin, the frame page shows your name, and a browser signed in as someone else is asked before switching |
 | A stolen frame page | The token is an hour old at most, can't be used as a cookie, and stops when the connection is turned off, the installation is forgotten, or you leave the class or school |
 | Server-side request forgery through registered addresses | https only, port 443, no redirects, private addresses refused at connect time (`lib/cite-lookup.js`), and answers are limited in size |
-| A bad class list emptying or flooding a class | Nobody is taken out if the list is empty, cut short, or drops more than half the class at once. 400 students a class are read |
-| Account list filling up | Launches stop making accounts, classes and longer names when the shared account document is 85% full, and one connection can have 4,000 people at most |
-| A platform down when a score is due | Scores wait in `ltiscore`, worked out from the essay again each time, one column at a time, and are tried again from the teacher's page. A column that's gone is retired; a new one is sent what's already been returned |
+| A bad class list emptying or flooding a class | Nobody is taken out if the list is empty, cut short, or drops more than half the class at once (the same for its teachers). 400 students a class are read |
+| Account list filling up | Whatever a launch or a class list would change (accounts, names, addresses, classes) is measured before it's kept, and refused if it would take the shared account document past 85% of what it can hold. Someone already in the class still gets in. One connection can have 4,000 people at most |
+| A platform down when a score is due | Scores wait in `ltiscore`, worked out from the essay again each time, one column at a time, and are tried again from the teacher's page. A new column is sent what's already been returned |
 | A gradebook told something old | Each student's work is sent by one call at a time, worked out from the work at that moment and dated then, so what arrives last is what's true. A call that was held up and lost its turn makes whoever took it send again |
-| A column wrongly given up on | Only "not found" for three different students counts, and it's tried again after an hour, when the item comes back, or when a teacher asks. A refused token, a "forbidden" or one student who's left never does |
+| A column wrongly given up on | No column ever is. One that answers "not found" for three students, and has taken nothing since, is reported to the teacher as missing, and is still tried. Students who've left the class are skipped |
+| Grades going to a school that shouldn't have them | Scores only go through an installation that's linked, now, to the school the class is in, on a connection that's on. One that was forgotten or moved to another school is told nothing |
 
 ## What isn't done
 
@@ -68,6 +69,9 @@ The tests run the whole thing against a simulated LMS (`npm test`), and again on
 - The LTI Platform Storage handshake, LTI Submission Review and dynamic registration aren't supported.
 - There's no public-app listing yet. `LTI_SCHOOLOGY_CLIENT_ID` sets a shared client ID for one (at `/lti/login` and `/lti/jwks`); a facilitator then links each installation as above, and can forget it.
 - Accounts live in one Firestore document, as the rest of Visor's do (1 MB compressed in all). Launches stop making accounts before it fills up, but a very large district would fill it. Moving accounts out of that document is the fix.
+- **`ltikey` has no backup of its own.** Losing a connection's record makes a new key (the LMS picks it up by itself) and a new secret, so its people and courses would come back as new accounts and classes. Include it in whatever backs up Firestore.
+- Limits on launches count by address (`req.ip`, generous enough for a whole school). Behind Firebase Hosting that depends on the `X-Forwarded-For` it sends, which hasn't been checked in production.
+- An insider with an LMS administrator's help can still misuse that LMS: whoever installs an app there decides what it may read.
 
 ## Records
 

@@ -87,7 +87,8 @@ In your first course, please check these. They depend on Schoology, and a simula
 - **"Visor isn't connected here yet":** the Client ID isn't saved under Your School, or a different app's Client ID was pasted. The page shows the Client ID Schoology sent and the one saved, so you can compare.
 - **"That launch ... a key this platform doesn't publish" / signature errors:** the JWKS address in Schoology is wrong (it has to be this connection's), or the app was copied from another.
 - **"Visor couldn't tell your role":** open it from inside a course, not from your dashboard.
-- **Scores aren't going:** open the assignment in Visor. The box on the right says how many were sent, and has **Send again**.
+- **Scores aren't going:** open the assignment in Visor. The box on the right says how many were sent, and has **Send again**. If it says Schoology can't find the item's column, the item was probably deleted there: add the assignment to your course again (**Add Materials**, **Visor**, **Already in this class**). What's already been returned goes to the new column by itself.
+- **The item opens an assignment from another course:** if you teach that course too, Visor offers a copy. Either way you can point the item at a different assignment.
 - **Someone should lose access:** remove a student from the course in Schoology, then **Update class list** in Visor (or they're taken out the next time a teacher opens the item). To take someone out of Visor completely: **Your School**, the gear by their name, **Take out of Visor**. They're signed out at once. **Your School**, **LMS** lists who's been taken out.
 - **Turn it off:** **Your School**, **LMS**, **Turn off**. Nobody can launch, everyone from it is signed out, and no scores are sent. Classes and essays stay. Once it's off it can also be **removed**.
 - **The Client ID changed:** a connection that's been used keeps its Client ID and addresses. Add a new connection.
