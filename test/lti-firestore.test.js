@@ -85,3 +85,20 @@ test('firestore: a score is told once, and kept for later when it can’t be', a
   assert.deepStrictEqual(await svc.resend('a1'), { tried: 1, sent: 1 });
   assert.strictEqual((await repo.getRecord('ltiscore', 'd1')).status, 'sent');
 });
+
+test('firestore: what’s told is dated when the essay was read, not when it was sent', async () => {
+  const { repo, svc } = make();
+  await repo.putRecord('ltiplatform', { id: 'pc', orgId: 'o1', status: 'active' });
+  await repo.withCore(c => { c.users.u1 = { id: 'u1', firstName: 'A', lastName: 'B', role: 'student', lms: { platformId: 'pc', sub: 'sam' } }; });
+  await repo.putRecord('assignment', { id: 'a1', classId: 'k1', lmsPoints: 50 });
+  await repo.putRecord('ltilink', { id: 'l1', platformId: 'pc', assignmentId: 'a1', classId: 'k1', lineitem: 'https://lms.test/li', canScore: true });
+  await repo.putRecord('doc', { id: 'd1', assignmentId: 'a1', classId: 'k1', studentId: 'u1', status: 'submitted' });
+  // The call stalls after reading the essay: Cloud Run can stop it here
+  const list = repo.listRecords, posted = [];
+  let links = 0; // (the first look only decides whether there's anything to do)
+  repo.listRecords = async (kind, ...rest) => { const out = await list(kind, ...rest); if (kind === 'ltilink' && ++links === 2) await new Promise(r => setTimeout(r, 500)); return out; };
+  svc.services.postScore = async (platform, lineitem, score) => { posted.push({ at: score.at, now: Date.now() }); };
+  await svc.docChanged('d1', { wait: 5000 });
+  repo.listRecords = list;
+  assert.ok(posted.length === 1 && posted[0].now - posted[0].at >= 450, `sent ${posted[0]?.now - posted[0]?.at} ms after the essay was read`);
+});

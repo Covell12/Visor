@@ -27,6 +27,7 @@ class FakeLms {
   async start() {
     this.server = http.createServer((req, res) => this.handle(req, res).catch(e => { res.writeHead(500); res.end(e.message); }));
     await new Promise(r => this.server.listen(0, '127.0.0.1', r));
+    this.server.keepAliveTimeout = 120000;
     this.base = `http://127.0.0.1:${this.server.address().port}`;
     this.issuer = this.base;
   }

@@ -33,6 +33,8 @@ let server, base, n = 0;
 const lmses = [];
 test.before(async () => {
   await new Promise(r => { server = app.listen(0, '127.0.0.1', r); });
+  // (A connection kept open while a test waits isn't closed under the next request)
+  server.keepAliveTimeout = 120000;
   base = `http://127.0.0.1:${server.address().port}`;
   process.env.PUBLIC_URL = base;
 });
@@ -1147,8 +1149,9 @@ test('review 2: an installation moved to another school starts again, and leaves
   const core = await repo.readCore();
   assert.strictEqual(core.classes[t1.data.classId].orgId, fu.orgId);
   assert.strictEqual(core.classes[t0.data.classId].orgId, before.orgId);
-  const sams = Object.values(core.users).filter(u => u.lms?.sub === 'sam' && u.lms.platformId === s.platform.id);
-  assert.deepStrictEqual(new Set(sams.map(u => u.orgId)), new Set([before.orgId]), 'and the first school’s accounts stay its own');
+  await studentLaunch(s);
+  const sams = Object.values((await repo.readCore()).users).filter(u => u.lms?.sub === 'sam' && u.lms.platformId === s.platform.id);
+  assert.deepStrictEqual([sams.length, new Set(sams.map(u => u.orgId)).size], [2, 2], 'an account of its own in each school, and the first school’s stays its own');
   assert.ok(stu);
 });
 
