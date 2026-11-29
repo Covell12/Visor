@@ -24,6 +24,7 @@ const crypto = require('crypto');
 const repo = require('./lib/repo');
 const audioStorage = require('./lib/audioStorage');
 const imageStorage = require('./lib/imageStorage');
+const vertex = require('./lib/vertex');
 const schools = require('./lib/schools');
 const ltiRoutes = require('./lib/lti-routes');
 const audioFormats = require('./lib/audioFormats');
@@ -68,11 +69,9 @@ const GEMINI_VIA = (process.env.GEMINI_VIA || (IS_FIREBASE ? 'vertex' : 'apikey'
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite-preview';
 const GEMINI_BASE_URL = process.env.GEMINI_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta';
-// Vertex AI: Gemini 3 models are served from the "global" location. If a model
-// name isn't available (404), the next one in the list is tried.
-const VERTEX_LOCATION = process.env.VERTEX_LOCATION || 'global';
-const VERTEX_BASE_URL = process.env.VERTEX_BASE_URL || (VERTEX_LOCATION === 'global' ? 'https://aiplatform.googleapis.com/v1' : `https://${VERTEX_LOCATION}-aiplatform.googleapis.com/v1`);
-const VERTEX_MODELS = [...new Set([process.env.VERTEX_MODEL, 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite-preview', 'gemini-3-flash-preview', 'gemini-2.5-flash'].filter(Boolean))];
+// Vertex AI, kept in the United States (lib/vertex.js). If a model name isn't
+// available (404), the next one in the list is tried.
+const { location: VERTEX_LOCATION, base: VERTEX_BASE_URL, models: VERTEX_MODELS } = vertex.settings();
 const geminiReady = () => GEMINI_VIA === 'vertex' || (!!GEMINI_API_KEY && !GEMINI_API_KEY.includes('PASTE_'));
 
 // Signs the sign-in cookie and upload tokens. On Firebase, if SESSION_SECRET
@@ -1300,7 +1299,7 @@ async function geminiCall(body) {
   catch (err) { throw new Error(`Vertex AI sign-in failed: ${err.message}`); }
   for (let i = vertexModelIndex; ; i++) {
     const model = VERTEX_MODELS[i];
-    const url = `${VERTEX_BASE_URL}/projects/${encodeURIComponent(project)}/locations/${VERTEX_LOCATION}/publishers/google/models/${model}:generateContent`;
+    const url = vertex.urlFor(VERTEX_BASE_URL, project, VERTEX_LOCATION, model);
     const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
     const data = await resp.json().catch(() => ({}));
     if (resp.status === 404 && i + 1 < VERTEX_MODELS.length) { console.warn(`Vertex AI: model ${model} not found, trying ${VERTEX_MODELS[i + 1]}`); continue; }
