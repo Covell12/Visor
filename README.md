@@ -45,21 +45,31 @@ firebase functions:secrets:set GEMINI_API_KEY
 firebase deploy
 ```
 
-- `firebase use --add` asks which project; pick the one from step 2 and call it `default`.
+- `.firebaserc` already picks the `visor-ed` project, so you can skip `firebase use --add`. You only need it when setting up a different project: pick that project and call it `default`.
 - `secrets:set` only matters if you switch to a Gemini API key (`GEMINI_VIA=apikey` in `.env`). The deploy still expects the secret to exist, so if you've never set it, paste any placeholder text such as `unused`.
 - The first deploy takes a few minutes and may ask to turn on some Google APIs (say yes) and how long to keep old build images (the default is fine). If it fails on the `transcribe` function with a permissions or Eventarc message, wait 3 minutes and run `firebase deploy` again. Google is still setting up permissions for the new project.
-- When it finishes it prints **Hosting URL: https://YOUR-PROJECT.web.app**. That's the site.
+- When it finishes it prints **Hosting URL: https://visor-ed.web.app**. People use **https://visor-ed.com**, the custom domain on the same site (step 6).
 
-### 6. Point Google sign-in at the new address
+### 6. Connect visor-ed.com
+
+In **console.firebase.google.com** → **Hosting** → **Add custom domain**:
+1. `visor-ed.com`: add it and create the DNS records it shows. This is already done for the live site.
+2. `www.visor-ed.com`: add it too and choose **Redirect to visor-ed.com**. Until this is done, the certificate doesn't cover `www.visor-ed.com`, so browsers show a security warning there.
+
+Certificates can take up to a day to appear after the DNS records are in place.
+
+### 7. Point Google sign-in at visor-ed.com
 
 In **console.cloud.google.com** (same project):
-- **APIs & Services → Credentials → your OAuth client → Authorized JavaScript origins:** add `https://YOUR-PROJECT.web.app` and `https://YOUR-PROJECT.firebaseapp.com`.
-- **APIs & Services → Credentials → your API key → Website restrictions:** add `https://YOUR-PROJECT.web.app/*`.
-- **Google Auth Platform → Branding:** change the home page, privacy policy (`/privacy`) and terms (`/terms`) links to the new address, and add `YOUR-PROJECT.web.app` under **Authorized domains**.
+- **APIs & Services → Credentials → your OAuth client → Authorized JavaScript origins:** `https://visor-ed.com`, `https://visor-ed.web.app` and `https://visor-ed.firebaseapp.com`.
+- **APIs & Services → Credentials → your API key → Website restrictions:** `https://visor-ed.com/*` and `https://visor-ed.web.app/*`.
+- **Google Auth Platform → Branding:** home page `https://visor-ed.com`, privacy policy `https://visor-ed.com/privacy`, terms `https://visor-ed.com/terms`, and `visor-ed.com` under **Authorized domains**.
 
-### 7. Point the Chrome extension at the new address
+### 8. Point the Chrome extension at visor-ed.com
 
-In the extension's `sidepanel.js`, change `VISOR_WEB_URL` to `https://YOUR-PROJECT.web.app`, raise the version in `manifest.json`, and upload the update. In the Chrome Web Store listing, change the privacy policy URL to `https://YOUR-PROJECT.web.app/privacy`.
+In the extension's `sidepanel.js`, set `VISOR_WEB_URL` to `https://visor-ed.com`, raise the version in `manifest.json`, and upload the update. In the Chrome Web Store listing, set the privacy policy URL to `https://visor-ed.com/privacy`.
+
+If you set up your own copy of Visor on a different Firebase project, use that project's `web.app` address (or your own domain) wherever these steps say `visor-ed`.
 
 ### Optional: shut off spending at a limit
 
