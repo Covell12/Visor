@@ -22,6 +22,8 @@ npm run lti-demo
 
 Open `http://127.0.0.1:4174`. The pretend Schoology is at a different site from Visor, so frames and cookies behave as they do in a real one.
 
+The tests run the whole thing against a simulated LMS (`npm test`), and again on a stand-in for Firestore with `LTI_TEST_FIRESTORE=1 node --test test/lti-routes.test.js`.
+
 ## The flow
 
 1. **Registration.** A school's facilitator starts a connection and gets its own login address, its own key address and a redirect address. They put these in an app in their LMS, then give Visor the client ID (and, for an LMS other than Schoology, its addresses).

@@ -9,7 +9,8 @@ const path = require('path');
 
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'visor-lti-'));
 Object.assign(process.env, {
-  VISOR_PLATFORM: '', DATABASE_URL: '', MAIL_TRANSPORT: 'memory',
+  // (LTI_TEST_FIRESTORE=1 runs these against the Firestore stand-in instead)
+  VISOR_PLATFORM: process.env.LTI_TEST_FIRESTORE === '1' ? 'firebase' : '', FUNCTIONS_EMULATOR: process.env.LTI_TEST_FIRESTORE === '1' ? '1' : '', DATABASE_URL: '', MAIL_TRANSPORT: 'memory',
   PGLITE_DIR: path.join(DATA, 'pglite'), VISOR_IMAGE_DIR: path.join(DATA, 'images'), VISOR_AUDIO_DIR: path.join(DATA, 'audio'),
   VISOR_DEV_LOGIN: '1', SESSION_SECRET: 'test-secret', NODE_ENV: 'test', LTI_ALLOW_LOCAL: '1',
   GEMINI_API_KEY: '', GEMINI_VIA: 'apikey', GEMINI_BASE_URL: 'http://127.0.0.1:9', VERTEX_BASE_URL: 'http://127.0.0.1:9', DRIVE_API_BASE: 'http://127.0.0.1:9',
@@ -19,6 +20,10 @@ delete process.env.VISOR_SCHOOL_OPTIONAL;
 
 const test = require('node:test');
 const assert = require('node:assert');
+if (process.env.LTI_TEST_FIRESTORE === '1') {
+  const { makeFakeFirebase } = require('./helpers/fakeFirebase'), fake = makeFakeFirebase(), at = require.resolve('../lib/firebaseAdmin');
+  require.cache[at] = { id: at, filename: at, loaded: true, exports: { firestore: fake.firestore, bucket: fake.bucket } };
+}
 const app = require('../server');
 const repo = require('../lib/repo');
 const lti = require('../lib/lti');
