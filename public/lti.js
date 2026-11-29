@@ -30,13 +30,14 @@
   }
   // A form that opens Visor. A new tab from a frame, the same tab if it already has one.
   // (Browsers can block the new tab, so it's offered in this one as well.)
+  const tried = new Set(); // (the page may have been drawn again since it was pressed)
   function openForm(label, to, kind = 'btn-primary btn-lg') {
-    const hint = framed ? el('p', { class: 'lti-blocked muted small hidden' }, 'Nothing opened? Your browser may have blocked the new tab. ') : null;
+    const hint = framed ? el('p', { class: `lti-blocked muted small${tried.has(to) ? '' : ' hidden'}`, 'data-to': to }, 'Nothing opened? Your browser may have blocked the new tab. ') : null;
     if (hint) hint.append(el('button', { type: 'button', class: 'linklike', onclick: () => { const g = f.cloneNode(true); g.target = '_top'; g.style.display = 'none'; document.body.append(g); g.submit(); } }, 'Open it here instead'));
     const f = el('form', { method: 'post', action: d.formAction || '/lti/open', target: framed ? '_blank' : '_self', class: 'lti-open' },
       el('input', { type: 'hidden', name: 'token', value: d.token }), el('input', { type: 'hidden', name: 'to', value: to || '' }),
       el('button', { type: 'submit', class: `btn ${kind}` }, label));
-    if (hint) { f.addEventListener('submit', () => setTimeout(() => hint.classList.remove('hidden'), 2500)); f.append(hint); }
+    if (hint) { f.addEventListener('submit', () => setTimeout(() => { tried.add(to); for (const h of root.querySelectorAll('.lti-blocked')) if (h.dataset.to === to) h.classList.remove('hidden'); }, 2500)); f.append(hint); }
     return f;
   }
   const head = title => [el('header', { class: 'lti-head' },
@@ -206,10 +207,30 @@
     try {
       const r = await api('/lti/api/status');
       if (r.gone) return;
-      Object.assign(d, r, { view: r.view });
-      pages[d.view]();
+      // Nothing new: nothing is drawn again
+      const changed = Object.keys(r).some(k => k !== 'syncDue' && JSON.stringify(r[k]) !== JSON.stringify(d[k]));
+      Object.assign(d, r);
+      if (changed) redraw();
     } catch {} // an expired page says so when its button is used
   }
+  // Never between a press and its release: coming back to this page is usually done by
+  // pressing a button on it, and one drawn again under the pointer isn't clicked.
+  let pressed = false, waiting = false;
+  function redraw() {
+    if (pressed) { waiting = true; return; }
+    const parts = () => [...root.querySelectorAll('button, input, summary')], name = x => x.textContent || x.id, at = parts().indexOf(document.activeElement), was = at >= 0 ? name(document.activeElement) : '';
+    const m = $('ltiMsg'), said = m && !m.classList.contains('hidden') ? [m.textContent, m.className.replace('callout', '').trim()] : null;
+    pages[d.view]();
+    if (at >= 0) (parts().find(x => name(x) === was) || parts()[at])?.focus({ preventScroll: true });
+    if (said && $('ltiMsg')) say(...said);
+  }
+  const press = () => { pressed = true; };
+  // (After the click that the release makes)
+  const release = () => setTimeout(() => { pressed = false; if (waiting) { waiting = false; redraw(); } }, 0);
+  document.addEventListener('pointerdown', press, true);
+  document.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') press(); }, true);
+  for (const e of ['pointerup', 'pointercancel', 'keyup']) document.addEventListener(e, release, true);
+  addEventListener('blur', release);
   document.addEventListener('visibilitychange', refresh);
   addEventListener('focus', refresh);
   if (d.view === 'teacher') setInterval(refresh, 30000);
