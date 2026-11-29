@@ -17,10 +17,10 @@ The app has to be made in that school's Schoology. Since June 2025 an unapproved
 ## B. The public App Center (reviewed)
 
 ### 1. Before applying
-- [ ] An email address at visor-ed.com that receives mail. Personal and shared addresses (Gmail, info@) are refused. **visor-ed.com has no mail set up yet.**
-- [ ] Read the [developer agreement](https://developers.schoology.com/terms/). Only the account owner can accept it. Three parts matter here:
-  - Data may not be stored **or processed** outside the US without written permission. Visor's accounts, essays and files are in the US. **Its AI runs on Vertex AI's `global` address, which may use other countries.** Set `VERTEX_LOCATION` to a US region first, or ask them.
-  - It limits promoting the app to Schoology users outside PowerSchool's own channels.
+- [x] An email address at visor-ed.com that receives mail (forwarding set up 2026-11-29; it can't send). Personal and shared addresses (Gmail, info@) are refused.
+- [ ] Read the [developer agreement](https://developers.schoology.com/terms/). **Applying is what accepts it**: there's no box to tick. Whoever can sign for Visor should read it first. Three parts matter here:
+  - Data may not be stored **or processed** outside the US without written permission. Visor's accounts, essays and files are in the US. **Its AI runs on Vertex AI's `global` address, which may use other countries.** Google lists `gemini-3.1-flash-lite` with US-only processing at `us` (host `aiplatform.us.rep.googleapis.com`, which the code doesn't build yet). Switch before any real school's data comes through Schoology, or ask them.
+  - Section 3.4: no promoting the app except through PowerSchool's programs, and no contacting anyone who uses Schoology to promote it without written approval. Section 2 keeps section 3 in force after the agreement ends. Ask a school's administrator (route A) **before** applying, or ask PowerSchool for approval.
   - They're to be told about changes that affect Schoology.
 
 ### 2. Ask for a developer account
