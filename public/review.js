@@ -303,7 +303,7 @@ function rvFeedback(body) {
   body.innerHTML = `<div class="card card-pad" style="max-width:720px;">
     <div class="field"><label for="fbComment">Comment</label><textarea id="fbComment" class="input" style="min-height:160px;" maxlength="10000">${esc(f.comment || '')}</textarea></div>
     <div class="input-row" style="max-width:340px;"><div class="field"><label for="fbScore">Score</label><input id="fbScore" class="input" type="number" step="any" value="${f.score ?? ''}" /></div>
-      <div class="field"><label for="fbOutOf">Out of</label><input id="fbOutOf" class="input" type="number" step="any" min="0" value="${f.outOf ?? ''}" /></div></div>
+      <div class="field"><label for="fbOutOf">Out of</label><input id="fbOutOf" class="input" type="number" step="any" min="0" value="${f.outOf ?? rv.data.assignment?.lmsPoints ?? ''}" /></div></div>
     <label class="check-row"><input id="fbReopen" type="checkbox" ${doc.reopened ? 'checked' : ''} /> <span>Let the student keep writing (new sessions allowed after you return it)</span></label>
     <div id="fbErr" class="form-error hidden"></div>
     <div class="btn-row"><button class="btn btn-ghost" onclick="rvSaveFeedback(false)">Save</button><button class="btn btn-primary" onclick="rvSaveFeedback(true)">Return to student</button></div>

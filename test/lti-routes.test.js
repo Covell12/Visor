@@ -875,7 +875,8 @@ test('review: forgetting an installation ends its sessions, and nothing links it
   const st = await s.open(), tab = (await openTab(st.data.token)).client;
   const other = await launch(base, s.lms, { user: s.lms.user('zz', 'student'), deployment: 'dep-b', context: { id: 'c2', title: 'X' }, link: item('r1') });
   assert.strictEqual(other.data.view, 'notice', 'a second installation in the same organization is linked');
-  const dep = (await s.f.get('/api/school/lms')).data.platforms[0].deployments[0];
+  // (The one the student came through: there are two)
+  const dep = (await repo.listRecords('ltideployment', { projectId: s.platform.id })).find(d => d.deploymentId === 'dep-1');
   assert.strictEqual((await s.f.del(`/api/school/lms/${s.platform.id}/deployments/${dep.id}`)).status, 200);
   assert.strictEqual((await tab.get('/api/me')).data.signedIn, false, 'signed out');
   assert.strictEqual((await openTab(st.data.token)).status, 401, 'and the page in the frame is dead');

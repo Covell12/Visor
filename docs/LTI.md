@@ -17,7 +17,7 @@ Visor is an LTI 1.3 tool with LTI Advantage: Deep Linking 2.0, Assignment and Gr
 ## Try it without Schoology
 
 ```bash
-node scripts/lti-demo.js
+npm run lti-demo
 ```
 
 Open `http://127.0.0.1:4174`. The pretend Schoology is at a different site from Visor, so frames and cookies behave as they do in a real one.

@@ -29,10 +29,14 @@
     return data;
   }
   // A form that opens Visor. A new tab from a frame, the same tab if it already has one.
+  // (Browsers can block the new tab, so it's offered in this one as well.)
   function openForm(label, to, kind = 'btn-primary btn-lg') {
+    const hint = framed ? el('p', { class: 'lti-blocked muted small hidden' }, 'Nothing opened? Your browser may have blocked the new tab. ') : null;
+    if (hint) hint.append(el('button', { type: 'button', class: 'linklike', onclick: () => { const g = f.cloneNode(true); g.target = '_top'; g.style.display = 'none'; document.body.append(g); g.submit(); } }, 'Open it here instead'));
     const f = el('form', { method: 'post', action: d.formAction || '/lti/open', target: framed ? '_blank' : '_self', class: 'lti-open' },
       el('input', { type: 'hidden', name: 'token', value: d.token }), el('input', { type: 'hidden', name: 'to', value: to || '' }),
       el('button', { type: 'submit', class: `btn ${kind}` }, label));
+    if (hint) { f.addEventListener('submit', () => setTimeout(() => hint.classList.remove('hidden'), 2500)); f.append(hint); }
     return f;
   }
   const head = title => [el('header', { class: 'lti-head' },

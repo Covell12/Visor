@@ -89,7 +89,7 @@ function lmsDiagHtml(d) {
     each('gradebook', 'Scores can go to the gradebook', ' Turn on Assignment and Grade Services, and add the item through Add Materials so it has a column.'),
     each('classList', 'Class lists can be read', ' Turn on Names and Roles.'),
     each('organization', 'The LMS names its organization', ' New installations will need linking one by one.'),
-    ...(t?.dueDate ? [t.dueDate === 'sent' ? row(true, 'Due dates come from the LMS') : row(false, 'Due dates come from the LMS', t.dueDate === 'blank' ? ' The LMS sent no date for that item. That’s expected if it has none.' : ' Set due dates in Visor.')] : [])
+    ...(t?.dueDate ? [t.dueDate === 'sent' ? row(true, 'Due dates come from the LMS') : row(null, 'Due dates come from the LMS', t.dueDate === 'blank' ? ' The LMS sent no date for that item. That’s expected if it has none.' : ' Set due dates in Visor.')] : [])
   ];
   const probs = (d.problems || []).slice(0, 6);
   return `<details class="lms-diag" ${probs.length ? 'open' : ''}><summary>What it sends Visor${probs.length ? ` <span class="pill pill-amber">${vcPlural(probs.length, 'recent problem')}</span>` : ''}</summary><ul class="lms-checks">${items.join('')}</ul>
@@ -158,6 +158,7 @@ async function assignmentLmsLoad(id) {
   if (!el || !v) return;
   const waiting = v.waiting + v.failed.length;
   el.innerHTML = `<section class="side-box"><div class="side-box-h"><span>${esc(v.name)}</span></div><div class="side-box-b">
+    ${v.points && v.column ? `<div class="side-stat"><span>Worth</span><b>${v.points} points</b></div>` : ''}
     ${v.column ? `<div class="side-stat"><span>Gradebook</span><b>${vcPlural(v.sent, 'score')} sent</b></div>${waiting ? `<div class="side-stat"><span>Not sent yet</span><b>${waiting}</b></div><button class="btn btn-ghost btn-sm" onclick="assignmentLmsResend('${id}')">Send again</button>` : ''}`
       : '<div class="small muted">This item has no gradebook column, so scores stay in Visor.</div>'}</div></section>`;
 }
