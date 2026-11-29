@@ -28,7 +28,7 @@ The tests run the whole thing against a simulated LMS (`npm test`), and again on
 
 1. **Registration.** A school's facilitator starts a connection and gets its own login address, its own key address and a redirect address. They put these in an app in their LMS, then give Visor the client ID (and, for an LMS other than Schoology, its addresses).
 2. **Login** (`/lti/login/<connection>`): the platform says who to expect. Visor checks the issuer and client ID against that connection, makes a nonce and a signed state (HMAC, 10 minutes), and sends the browser to the platform.
-3. **Launch** (`/lti/launch`): the platform posts back a signed token. Visor checks the state, the signature (the platform's published key, RS256, 2048 bits or more), issuer, audience, expiry, issue time, nonce (used once), version, message type and deployment.
+3. **Launch** (`/lti/launch/<connection>`): the platform posts back a signed token. Visor checks the state, the signature (the platform's published key, RS256, 2048 bits or more), issuer, audience, expiry, issue time, nonce (used once), version, message type and deployment.
 4. **Admission:** the installation (deployment) must be linked to a school, and neither it nor the person taken out. The person gets an account, their course becomes a class (made by a teacher, never an assistant), and they're enrolled.
 5. **A page in the frame** carries a token (HMAC, one hour) instead of a cookie. Its requests send it in a header. Every request checks the platform, installation, school, account and class again.
 6. **Open** (`/lti/open`): a form post from that page starts Visor in a tab, where the cookie is first-party.
@@ -36,12 +36,13 @@ The tests run the whole thing against a simulated LMS (`npm test`), and again on
 ## Who is trusted with what
 
 - **A platform is registered by a school's facilitator**, and works for that school alone. Anyone can create a school, so registering proves nothing about the platform. What it can do is limited to that school: make accounts and classes in it.
-- **Each connection has its own signing key and its own addresses.** This is what makes registering someone else's client ID and token address useless: Visor signs with that connection's key, which the victim's LMS doesn't publish, and the victim's launches go to the victim's login address, which the attacker can't change. (With one key for everyone, a connection naming a stranger's client ID and token address could have borrowed that school's access to its gradebook and class lists.)
+- **Each connection has its own signing key and its own addresses**, its redirect address included. This is what makes registering someone else's client ID and token address useless: Visor signs with that connection's key, which the victim's LMS doesn't publish, and a launch sent through it comes back to an address the victim's LMS was never given. (With one key and one redirect address for everyone, a connection naming a stranger's client ID and token address could have borrowed that school's access to its gradebook and class lists.) Once a launch through a connection has been verified, its client ID and addresses can't change: its key, the secret its accounts are made with, and its linked installations were made for them.
+- **An installation that moves to another school starts again**: account and class ids are made with the school in them, so nothing of one school's is left in the other's.
 - **An installation is linked only by a code** that the LMS shows to a teacher or administrator there, and that a facilitator of the school confirms. Knowing a client ID isn't enough. Another installation is linked by itself only when the platform says it's in the same organization (`tool_platform.guid`) as one already linked, and never on an app shared by every school, or for one a facilitator forgot. On a shared app the code is shown only to an administrator of the platform. Every code for an installation is deleted once one is used.
 - **Accounts belong to the platform and the person's id there**, never to an email address. Their ids are made with a secret only the server has, so they can't be worked out. They have no sign-in email, no password and no Google. An email the platform sends is shown to the class's teachers (and the school's people list) and used for nothing else. This is what stops a school's platform from claiming someone else's address: an account made by a launch can't be reached by signing in with that address, can't claim an invite waiting for it, and isn't joined to the account of whoever owns it. (Pre-hijacking.)
 - **Teacher and student accounts are separate** for someone who's both.
 - **A page token** names one person, one class and at most one assignment, and is checked against the class at every use.
-- **Removal sticks.** Someone a facilitator takes out of Visor, or a teacher takes out of a class, isn't put back by launching or by the class list. A class list takes teachers off as well as students, when it's complete. Turning a connection off, or forgetting an installation, signs its people out and disconnects their extension, at once.
+- **Removal sticks.** Someone a facilitator takes out of Visor, or a teacher takes out of a class, isn't put back by launching or by the class list. A class list takes out only people it put there, students and teachers, when it's complete; someone added by hand stays. Someone taken out of Visor is out as a teacher and as a student. Turning a connection off, or forgetting an installation, signs its people out and disconnects their extension, at once.
 
 ## What stops what
 
@@ -56,9 +57,10 @@ The tests run the whole thing against a simulated LMS (`npm test`), and again on
 | A stolen frame page | The token is an hour old at most, can't be used as a cookie, and stops when the connection is turned off, the installation is forgotten, or you leave the class or school |
 | Server-side request forgery through registered addresses | https only, port 443, no redirects, private addresses refused at connect time (`lib/cite-lookup.js`), and answers are limited in size |
 | A bad class list emptying or flooding a class | Nobody is taken out if the list is empty, cut short, or drops more than half the class at once. 400 students a class are read |
-| Account list filling up | Launches stop making accounts when the shared account document is 85% full |
+| Account list filling up | Launches stop making accounts, classes and longer names when the shared account document is 85% full, and one connection can have 4,000 people at most |
 | A platform down when a score is due | Scores wait in `ltiscore`, worked out from the essay again each time, one column at a time, and are tried again from the teacher's page. A column that's gone is retired; a new one is sent what's already been returned |
-| A gradebook told something old | Each student's work is sent by one call at a time, worked out from the work at that moment, so what arrives last is what's true |
+| A gradebook told something old | Each student's work is sent by one call at a time, worked out from the work at that moment and dated then, so what arrives last is what's true. A call that was held up and lost its turn makes whoever took it send again |
+| A column wrongly given up on | Only "not found" for three different students counts, and it's tried again after an hour, when the item comes back, or when a teacher asks. A refused token, a "forbidden" or one student who's left never does |
 
 ## What isn't done
 

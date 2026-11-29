@@ -40,6 +40,7 @@ class FakeLms {
     const answer = (status, v, headers = {}) => { res.writeHead(status, { 'Content-Type': 'application/json', ...headers }); res.end(v == null ? '' : typeof v === 'string' ? v : JSON.stringify(v)); };
     if (u.pathname === '/jwks') { this.jwksCalls = (this.jwksCalls || 0) + 1; return answer(200, { keys: this.keys.map(k => k.publicJwk) }); }
     if (this.down) return answer(503, { error: 'down' });
+    if (this.tokenDown && u.pathname === '/token') return answer(404, { error: 'no' });
     if (u.pathname === '/token') {
       const p = new URLSearchParams(body);
       const a = decodeJwt(p.get('client_assertion'));
@@ -59,6 +60,8 @@ class FakeLms {
       if (!scope.includes(SCORE)) return answer(401, { error: 'scope' });
       const wait = this.delays?.length ? this.delays.shift() : this.delayMs;
       if (wait) await new Promise(r => setTimeout(r, wait));
+      if (this.forbid > 0) { this.forbid--; return answer(403, { error: 'slow down' }); }
+      if (this.unknown?.has(JSON.parse(body).userId)) return answer(404, { error: 'no such student' });
       if (this.gone?.has(u.pathname.replace(/\/scores$/, ''))) { this.deadTries = (this.deadTries || 0) + 1; return answer(404, { error: 'gone' }); }
       if (this.rejectScores > 0) { this.rejectScores--; return answer(500, { error: 'nope' }); }
       if (req.headers['content-type'] !== 'application/vnd.ims.lis.v1.score+json') return answer(415, {});
@@ -101,7 +104,8 @@ async function launch(tool, lms, opts) {
   let token = lms.sign(claims, opts.signKey);
   if (opts.mangle) token = opts.mangle(token);
   const form = new URLSearchParams({ id_token: token, state: opts.state ?? state });
-  const r = await fetch(`${tool}/lti/launch`, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form, redirect: 'manual' });
+  // (Where the platform was told to send it, as a real one would)
+  const r = await fetch(opts.postTo || to.searchParams.get('redirect_uri'), { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: form, redirect: 'manual' });
   const html = await r.text(), m = /<script type="application\/json" id="lti-data">([\s\S]*?)<\/script>/.exec(html);
   return { status: r.status, html, data: m ? JSON.parse(m[1]) : null, login, headers: r.headers, form, to };
 }

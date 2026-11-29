@@ -411,6 +411,7 @@ function publicUser(u, core) {
 // comes from an LMS, which has none) the address the LMS sent. Never used to find
 // or match an account.
 const emailOf = u => u?.email || u?.lms?.email || '';
+const LMS_ACCOUNT = 'Your account comes from your school’s LMS, so your school is set there.';
 // Someone's picture, for anything that shows them. Only there if they chose one.
 const avatarField = u => (u?.avatar?.id ? { avatarUrl: `/api/users/${u.id}/avatar?v=${u.avatar.id}` } : {});
 
@@ -670,6 +671,7 @@ app.patch('/api/me', requireAuth, ah(async (req, res) => {
     }
     if (typeof tutorialSeen === 'boolean') u.tutorialSeen = tutorialSeen;
     if (hasSchool) {
+      if (u.lms) throw new HttpError(409, LMS_ACCOUNT);
       const before = u.orgId;
       const org = school ? resolveSchoolChoice(core, { schoolId: school.id, schoolName: school.name }, u) : null;
       if ((org ? org.id : null) !== before) {
@@ -875,12 +877,14 @@ app.post('/api/school/classes/:id/teachers', requireAuth, ah(async (req, res) =>
       classes.removeTeacher(cls, u.id);
       if (u.lms) classes.keepOut(cls, u.id);
       if (!classes.staffRole(to, u.id)) classes.assignTeacher(to, u.id, was);
+      classes.byHand(to, u.id);
     } else if (role === null) { classes.removeTeacher(cls, u.id); if (u.lms) classes.keepOut(cls, u.id); }
     else {
       // A class's term is its owner's, so a new owner gets it too
       const term = role === 'owner' ? termOfClass(core, cls) : null;
       if (term && !schools.termsOf(u).some(t => t.id === term.id)) schools.ensureTerms(u).push({ ...term });
       classes.assignTeacher(cls, u.id, role);
+      classes.byHand(cls, u.id);
     }
   });
   res.json({ ok: true });
@@ -891,6 +895,7 @@ app.post('/api/school', requireAuth, ah(async (req, res) => {
   const user = await repo.withCore(core => {
     const me = meOrThrow(req, core);
     if (me.role !== 'teacher') throw new HttpError(403, 'Only teachers can create a school.');
+    if (me.lms) throw new HttpError(403, LMS_ACCOUNT);
     if (schools.isManaged(own(core.orgs, me.orgId))) throw new HttpError(409, 'You’re already in a school someone runs.');
     if (!cleanText(req.body?.name, 120)) throw new HttpError(400, 'Enter your school’s name');
     const before = me.orgId;
@@ -1014,9 +1019,8 @@ app.post('/api/school/people/update', requireAuth, ah(async (req, res) => {
 app.post('/api/school/people/remove', requireAuth, ah(async (req, res) => {
   const { core, org } = await schoolToRun(req);
   const ids = new Set(Array.isArray(req.body?.ids) ? req.body.ids.map(String) : []);
-  // People from an LMS have no place on the list: they're kept out instead
-  let outOfLms = 0;
-  for (const id of ids) if (id.startsWith('u-') && await ltiHooks.blockPerson(org.id, id.slice(2), meOrThrow(req, core).id)) outOfLms += 1;
+  // People from an LMS have no place on the list: they're kept out instead, all or none
+  const outOfLms = await ltiHooks.blockPeople(org.id, [...ids].filter(id => id.startsWith('u-')).map(id => id.slice(2)), meOrThrow(req, core).id);
   const leaving = (await schoolRoster(org.id)).people.filter(p => ids.has(p.id)).map(p => p.email);
   for (const u of membersOf(core, org).filter(x => leaving.includes(x.email))) {
     const owned = Object.values(core.classes).filter(c => c.orgId === org.id && c.teacherId === u.id && !c.archived).length;
@@ -1104,6 +1108,7 @@ app.post('/api/schools/:id/request', requireAuth, ah(async (req, res) => {
   const user = await repo.withCore(core => {
     const me = meOrThrow(req, core), org = own(core.orgs, req.params.id);
     if (!org) throw new HttpError(404, 'That school is no longer on Visor.');
+    if (me.lms) throw new HttpError(409, LMS_ACCOUNT);
     if (me.orgId === org.id) throw new HttpError(409, 'You’re already in this school.');
     if (me.orgId) throw new HttpError(409, 'You’re already in a school.');
     if (!schools.isManaged(org)) { me.orgId = org.id; return selfUser(me, core); }
@@ -4149,16 +4154,17 @@ async function syncGroupProjects(a, cls, teacher) {
     x.group.projectIds = ids;
   });
 }
-async function groupRows(core, a) {
+// (An address an LMS sent is for teachers: `classmate` leaves it out)
+async function groupRows(core, a, { classmate = false } = {}) {
   const groups = a.group?.groups || [];
   const counts = await repo.countResources(groups.map(g => g.projectId).filter(Boolean));
   return groups.map(g => {
     const p = g.projectId ? own(core.projects, g.projectId) : null;
-    return { id: g.id, name: g.name, students: g.studentIds.map(id => publicUser(core.users[id])).filter(Boolean), docUrl: g.docUrl, fileId: g.fileId, projectId: p ? p.id : null, resourceCount: p ? counts[p.id] || 0 : 0, lastAnalyzedAt: p?.lastAnalyzedAt || null };
+    return { id: g.id, name: g.name, students: g.studentIds.map(id => publicUser(core.users[id])).filter(Boolean).map(x => (x.fromLms && classmate ? { ...x, email: '' } : x)), docUrl: g.docUrl, fileId: g.fileId, projectId: p ? p.id : null, resourceCount: p ? counts[p.id] || 0 : 0, lastAnalyzedAt: p?.lastAnalyzedAt || null };
   });
 }
 async function myGroupFor(core, a, me) {
-  const g = (await groupRows(core, a)).find(x => x.students.some(s => s.id === me.id));
+  const g = (await groupRows(core, a, { classmate: true })).find(x => x.students.some(s => s.id === me.id));
   return g || null;
 }
 

@@ -99,7 +99,7 @@ function lmsCardHtml(p) {
   const on = p.status === 'active';
   return `<section class="card card-pad lms-card"><div class="lms-card-h"><div><h2>${esc(p.name)}</h2><div class="tiny muted">Client ID ${esc(p.clientId)} · ${vcPlural(p.courses, 'course')} in Visor</div></div>
       <span class="pill ${on ? 'pill-green' : 'pill-gray'}">${on ? 'On' : 'Off'}</span>
-      <button class="btn btn-ghost btn-sm" onclick="lmsTurn('${p.id}',${!on})">${on ? 'Turn off' : 'Turn on'}</button></div>
+      ${on ? '' : `<button class="linklike" onclick="lmsRemove('${p.id}')">Remove</button>`}<button class="btn btn-ghost btn-sm" onclick="lmsTurn('${p.id}',${!on})">${on ? 'Turn off' : 'Turn on'}</button></div>
     ${p.deployments.length ? lmsInstallsHtml(p.deployments, p.id)
       : `<p class="muted small">No installations yet. Install the app, then open it from a course.</p>`}
     ${lmsDiagHtml(p.diagnostics)}${lmsUrlsHtml(p)}</section>`;
@@ -107,6 +107,11 @@ function lmsCardHtml(p) {
 async function lmsTurn(id, on) {
   if (!on && !await confirmModal('Turn this connection off?', 'Nobody will be able to open Visor from that LMS, and scores won’t be sent. Classes and essays stay.', { okLabel: 'Turn off' })) return;
   try { await api(`/api/school/lms/${id}`, { method: 'PATCH', body: { status: on ? 'active' : 'disconnected' } }); lm.data = await api('/api/school/lms'); lmsDraw(); }
+  catch (e) { toast(e.message, 'err'); }
+}
+async function lmsRemove(id) {
+  if (!await confirmModal('Remove this connection?', 'Nobody can open Visor through it again, and its installations are forgotten. Classes and essays stay. To use this LMS again, add a new connection.', { okLabel: 'Remove', danger: true })) return;
+  try { await api(`/api/school/lms/${id}`, { method: 'DELETE' }); lm.data = await api('/api/school/lms'); lmsDraw(); toast('Connection removed'); }
   catch (e) { toast(e.message, 'err'); }
 }
 async function lmsForget(id, dep) {
