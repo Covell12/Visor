@@ -1027,6 +1027,7 @@ test('review 3: an installation that was forgotten, or moved to another school, 
   assert.strictEqual(s.lms.scores.length, 1, 'nothing, once it’s been forgotten');
   const box = (await s.f.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms;
   assert.deepStrictEqual([box.off, box.column, box.failed], [true, false, []], 'and it isn’t shown as failing');
+  assert.strictEqual((await s.f.get(`/api/classes/${classId}/lms`)).data.lms.canSync, false, 'nor can its class list be asked for');
   // Linked again, to another school: still nothing for the first one’s class
   await repo.updateRecord('ltideployment', dep.id, x => { Object.assign(x, { status: 'linked', orgId: 'somewhere-else', classId: 'somewhere-else' }); });
   await grade(2);
@@ -1036,10 +1037,15 @@ test('review 3: an installation that was forgotten, or moved to another school, 
   await repo.updateRecord('ltideployment', dep.id, x => { Object.assign(x, { status: 'linked', orgId: s.orgId, classId: s.orgId }); });
   await s.f.post(`/api/assignments/${s.assignmentId}/lms/resend`);
   assert.deepStrictEqual([s.lms.scores.length, s.lms.scores.at(-1).scoreGiven], [2, 2]);
-  // A connection that’s off is told nothing either
+  // A connection that’s off is told nothing either. Back on, what it missed shows as waiting
   await s.f.patch(`/api/school/lms/${s.platform.id}`, { status: 'disconnected' });
   await grade(3);
   assert.strictEqual(s.lms.scores.length, 2);
+  await s.f.patch(`/api/school/lms/${s.platform.id}`, { status: 'active' });
+  const back = await s.teach();
+  assert.deepStrictEqual([back.data.scores.sent, back.data.scores.waiting, back.data.scores.failed], [0, 1, []]);
+  const sent = (await api(back.data.token, '/lti/api/resend')).data;
+  assert.deepStrictEqual([sent.state.sent, sent.state.waiting, s.lms.scores.at(-1).scoreGiven], [1, 0, 3]);
 });
 
 test('review 3: whatever a platform sends, the account list stays within its limit', async () => {
@@ -1092,6 +1098,62 @@ test('review 3: people from an LMS and people on the list go together or not at 
   assert.strictEqual((await s.f.get(`/api/classes/${classId}/lms`)).data.lms.canSync, false);
 });
 
+test('review 4: text of the same length that packs to more is measured too', async () => {
+  const s = await course(), { LIMITS } = require('../lib/lti-service'), zlib = require('zlib'), was = LIMITS.coreBytes;
+  const kids = mail => Array.from({ length: 60 }, (_, i) => ({ user_id: `q${i}`, roles: ['Learner'], given_name: `F${i}`, family_name: 'L', name: `F${i} L`, status: 'Active', email: mail(i) }));
+  const size = async () => zlib.gzipSync(JSON.stringify(await repo.readCore())).length;
+  s.lms.pageSize = 100;
+  s.lms.members = kids(i => `${'a'.repeat(70)}${String(i).padStart(2, '0')}@s.test`);
+  assert.strictEqual((await api((await s.teach()).data.token, '/lti/api/sync')).data.added, 60);
+  const page = await s.teach(), raw = JSON.stringify(await repo.readCore()).length;
+  LIMITS.coreBytes = (await size()) + 200;
+  try {
+    s.lms.members = kids(() => `${require('crypto').randomBytes(36).toString('hex')}@s.test`);
+    assert.strictEqual((await api(page.data.token, '/lti/api/sync')).status, 503);
+    assert.deepStrictEqual([JSON.stringify(await repo.readCore()).length, await size() <= LIMITS.coreBytes], [raw, true], 'and nothing was kept of it');
+    // Already over, what makes it smaller is let through
+    LIMITS.coreBytes = 1;
+    s.lms.members = kids(i => `${'a'.repeat(70)}${String(i).padStart(2, '0')}@s.test`).slice(0, 57);
+    assert.deepStrictEqual((({ status, data }) => [status, data.removed])(await api(page.data.token, '/lti/api/sync')), [200, 3]);
+  } finally { LIMITS.coreBytes = was; }
+});
+
+test('review 4: co-teachers who’ve all left come off, once a second answer agrees', async () => {
+  const s = await course();
+  const t = await s.teach();
+  for (const x of ['bob', 'cat']) await launch(base, s.lms, { user: s.lms.user(x, 'teacher'), link: item('r1') });
+  const mk = (id, role) => ({ user_id: id, roles: [role], given_name: id, family_name: 'T', name: `${id} T`, status: 'Active' });
+  s.lms.members = [mk('p1', 'Learner'), mk('ada', 'Instructor')];
+  const sync = async () => { const r = (await api(t.data.token, '/lti/api/sync')).data; return [r.staffOut, r.staffHeld]; };
+  assert.deepStrictEqual(await sync(), [0, 2], 'kept at first, and the teacher is told');
+  assert.deepStrictEqual(await sync(), [0, 2], 'a second look straight after doesn’t count');
+  const rec = (await repo.listRecords('lticontext', { classId: t.data.classId }))[0];
+  await repo.updateRecord('lticontext', rec.id, x => { for (const id of Object.keys(x.staffHeld)) x.staffHeld[id] = new Date(Date.now() - 61 * 60000).toISOString(); });
+  assert.deepStrictEqual(await sync(), [2, 0], 'an hour on, it does');
+  assert.deepStrictEqual((await repo.getRecord('lticontext', rec.id)).staffHeld, {});
+  const core = await repo.readCore();
+  assert.deepStrictEqual(classesOf(core, core.classes[t.data.classId]), ['Ada']);
+});
+
+test('review 4: a column that takes the students it knows isn’t called gone', async () => {
+  const s = await course();
+  const t = await s.teach(), teach = (await openTab(t.data.token)).client;
+  const hand = async name => {
+    const c = (await openTab((await s.open({ user: s.lms.user(name, 'student') })).data.token)).client, d = (await c.get(`/api/write/${s.assignmentId}`)).data.doc;
+    await c.post(`/api/write/${d.id}/sessions`, { surfaceId: 'tab', surf: 'tab' });
+    await c.post(`/api/write/${d.id}/submit`);
+    return d.id;
+  };
+  for (const name of ['k1', 'k2', 'k3', 'k4', 'k5']) await hand(name);
+  s.lms.unknown = new Set(['z1', 'z2', 'z3']);
+  for (const name of ['z1', 'z2', 'z3']) await hand(name);
+  const state = async () => { const r = (await api((await s.teach()).data.token, '/lti/api/status')).data.scores; return [r.gone, r.sent, r.waiting, r.failed.length]; };
+  assert.deepStrictEqual(await state(), [false, 5, 0, 3], 'three it doesn’t know, after five it does');
+  // Its teacher’s page and the assignment’s page agree
+  const box = (await teach.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms;
+  assert.deepStrictEqual([box.gone, box.sent, box.waiting, box.failed.length], [false, 5, 0, 3]);
+});
+
 test('review 3: an item from someone else’s class can be pointed at one of your own', async () => {
   const s = await course();
   const ctx = { id: 'c-other', title: 'English 10: Period 9' };
@@ -1130,7 +1192,7 @@ test('review 3: one odd answer doesn’t take every teacher off a class', async 
   for (const x of ['bob', 'cat', 'dan', 'eve']) await launch(base, s.lms, { user: s.lms.user(x, 'teacher'), link: item('r1') });
   const mk = (id, role) => ({ user_id: id, roles: [role], given_name: id, family_name: 'T', name: `${id} T`, status: 'Active' });
   s.lms.members = [mk('p1', 'Learner'), mk('ada', 'Instructor')];
-  assert.strictEqual((await api(t.data.token, '/lti/api/sync')).data.staffOut, 0, 'all four at once is a bad answer');
+  assert.strictEqual((await api(t.data.token, '/lti/api/sync')).data.staffOut, 0, 'all four at once may be a bad answer');
   s.lms.members = [mk('p1', 'Learner'), ...['ada', 'bob', 'cat'].map(x => mk(x, 'Instructor'))];
   assert.strictEqual((await api((await s.teach()).data.token, '/lti/api/sync')).data.staffOut, 2, 'two of four isn’t');
 });

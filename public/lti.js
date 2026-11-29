@@ -48,7 +48,8 @@
   const message = () => el('div', { id: 'ltiMsg', class: 'callout hidden', role: 'status' });
   const say = (text, kind = '') => { const m = $('ltiMsg'); m.className = `callout ${kind}`; m.textContent = text; m.classList.remove('hidden'); };
 
-  let autoSynced = false, asked = 0;
+  let autoSynced = false, autoSent = false, asked = 0;
+  const STAFF_HELD = n => `${plural(n, 'teacher')} no longer in the course ${n === 1 ? 'was' : 'were'} kept, because that’s most of them. If they’ve left, take them off the class in Visor, or update the list again after an hour.`;
   // ── the pages ───────────────────────────────────────────────────────────
   const pages = {
     notice() {
@@ -109,17 +110,19 @@
       box.append(line);
       const draw = s => { line.textContent = !s ? '' : s.gone ? `${d.lms} can’t find this item’s gradebook column, so scores are only in Visor. If the item was deleted there, add this assignment to your course again.` : s.off ? `The connection to ${d.lms} is off, so scores are only in Visor.` : !s.column ? `Scores stay in Visor: ${d.lms} didn’t give this item a gradebook column.` : `Gradebook in ${d.lms}: ${plural(s.sent, 'score')} sent${s.failed.length ? `, ${s.failed.length} couldn’t be sent` : ''}${s.waiting ? `, ${s.waiting} waiting` : ''}.`; };
       draw(s);
-      if (s?.failed?.length) box.append(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async e => { e.target.disabled = true; try { const r = await api('/lti/api/resend'); draw(r.state); say(r.sent ? 'Sent.' : 'Still couldn’t be sent. Visor will keep trying.'); } catch (err) { say(err.message, 'red'); } e.target.disabled = false; } }, 'Send again'));
+      if (s?.failed?.length || s?.waiting) box.append(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: async e => { e.target.disabled = true; try { const r = await api('/lti/api/resend'); draw(r.state); say(r.sent ? 'Sent.' : 'Still couldn’t be sent. Visor will keep trying.'); } catch (err) { say(err.message, 'red'); } e.target.disabled = false; } }, 'Send again'));
       const sync = async (btn, quiet) => {
         if (btn) btn.disabled = true;
         try {
           const r = await api('/lti/api/sync');
-          if (!quiet || r.added || r.removed) say(`Class list: ${plural(r.total, 'student')}. ${r.added ? `${r.added} added.` : ''} ${r.removed ? `${r.removed} taken out.` : ''} ${r.held ? `${r.held} left in, because the list looked wrong.` : ''}`, 'green');
+          if (!quiet || r.added || r.removed || r.staffOut || r.staffHeld) say(`Class list: ${plural(r.total, 'student')}. ${r.added ? `${r.added} added.` : ''} ${r.removed ? `${r.removed} taken out.` : ''} ${r.held ? `${r.held} left in, because the list looked wrong.` : ''} ${r.staffHeld ? STAFF_HELD(r.staffHeld) : ''}`, 'green');
           asked = 0; refresh();
         } catch (err) { if (!quiet) say(err.message, 'red'); }
         if (btn) btn.disabled = false;
       };
       if (d.canSync) box.append(el('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: e => sync(e.target) }, 'Update class list'));
+      // What couldn't be sent before (the connection was off, say) goes once the page is open
+      if (s?.waiting && !autoSent) { autoSent = true; api('/lti/api/resend').then(r => { d.scores = r.state; draw(r.state); }).catch(() => {}); }
       // The class list is read twice a day at most, so Live starts with everyone
       if (d.syncDue && !autoSynced) { autoSynced = true; sync(null, true); }
     },
@@ -221,7 +224,8 @@
     const parts = () => [...root.querySelectorAll('button, input, summary')], name = x => x.textContent || x.id, at = parts().indexOf(document.activeElement), was = at >= 0 ? name(document.activeElement) : '';
     const m = $('ltiMsg'), said = m && !m.classList.contains('hidden') ? [m.textContent, m.className.replace('callout', '').trim()] : null;
     pages[d.view]();
-    if (at >= 0) (parts().find(x => name(x) === was) || parts()[at])?.focus({ preventScroll: true });
+    const now = parts();
+    if (at >= 0) (now[at] && name(now[at]) === was ? now[at] : now.find(x => name(x) === was) || now[at])?.focus({ preventScroll: true });
     if (said && $('ltiMsg')) say(...said);
   }
   const press = () => { pressed = true; };

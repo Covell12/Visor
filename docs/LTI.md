@@ -51,17 +51,17 @@ The tests run the whole thing against a simulated LMS (`npm test`), and again on
 | A forged or altered launch | Signature, issuer, audience, RS256 only |
 | A replayed launch | The nonce is used once, in a transaction |
 | A launch for another app or school | Audience; its own login address; deployment must be linked to this school |
-| One school's connection using another's LMS | Separate signing keys and redirect addresses; known LMSs' addresses can't be entered as another's; and an LMS's sign-in, token and key addresses must be on one host, so keys from one place can't be paired with tokens from another |
+| One school's connection using another's LMS | Separate signing keys and redirect addresses; known LMSs' addresses can't be entered as another's; and an LMS's sign-in, token and key addresses must be on one host, so keys from one place can't be paired with tokens from another. (An LMS that keeps them on different hosts can't be connected. Schoology's are Visor's own, and are on one) |
 | A launch from another assignment's course | The assignment must be in the launching course's class. An item naming another class's assignment shows nothing about it |
 | Someone signing in as you through a page (login CSRF) | `/lti/open` needs our own page's Origin, the frame page shows your name, and a browser signed in as someone else is asked before switching |
 | A stolen frame page | The token is an hour old at most, can't be used as a cookie, and stops when the connection is turned off, the installation is forgotten, or you leave the class or school |
 | Server-side request forgery through registered addresses | https only, port 443, no redirects, private addresses refused at connect time (`lib/cite-lookup.js`), and answers are limited in size |
-| A bad class list emptying or flooding a class | Nobody is taken out if the list is empty, cut short, or drops more than half the class at once (the same for its teachers). 400 students a class are read |
-| Account list filling up | Whatever a launch or a class list would change (accounts, names, addresses, classes) is measured before it's kept, and refused if it would take the shared account document past 85% of what it can hold. Someone already in the class still gets in. One connection can have 4,000 people at most |
+| A bad class list emptying or flooding a class | Nobody is taken out if the list is empty, cut short, or drops more than half the class at once (its teachers, until a second answer an hour later agrees). 400 students a class are read |
+| Account list filling up | Whatever a launch or a class list would change (accounts, names, addresses, classes) is measured as it's kept (compressed), and refused if it would take the shared account document past 85% of what it can hold. Someone already in the class still gets in. One connection can have 4,000 people at most |
 | A platform down when a score is due | Scores wait in `ltiscore`, worked out from the essay again each time, one column at a time, and are tried again from the teacher's page. A new column is sent what's already been returned |
 | A gradebook told something old | Each student's work is sent by one call at a time, worked out from the work at that moment and dated then, so what arrives last is what's true. A call that was held up and lost its turn makes whoever took it send again |
-| A column wrongly given up on | No column ever is. One that answers "not found" for three students, and has taken nothing since, is reported to the teacher as missing, and is still tried. Students who've left the class are skipped |
-| Grades going to a school that shouldn't have them | Scores only go through an installation that's linked, now, to the school the class is in, on a connection that's on. One that was forgotten or moved to another school is told nothing |
+| A column wrongly given up on | No column ever is. One that answers "not found" for three students, and has taken nothing since, is reported to the teacher as missing, and is still tried. Not if it's only students it never took, when it has taken others. Students who've left the class are skipped |
+| Grades going to a school that shouldn't have them | Scores only go through an installation that's linked, now, to the school the class is in, on a connection that's on. One that was forgotten or moved to another school is told nothing. What it missed while it was off shows as waiting, and goes when the teacher's page is next opened |
 
 ## What isn't done
 

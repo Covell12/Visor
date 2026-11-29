@@ -152,7 +152,7 @@ async function classLmsLoad(id) {
 async function classLmsSync(id) {
   try {
     const r = await api(`/api/classes/${id}/lms/sync`, { method: 'POST', body: {} });
-    toast(`Class list: ${vcPlural(r.total, 'student')}. ${r.added ? `${r.added} added. ` : ''}${r.removed ? `${r.removed} taken out. ` : ''}${r.held ? `${r.held} left in, because the list looked wrong.` : ''}`);
+    toast(`Class list: ${vcPlural(r.total, 'student')}. ${r.added ? `${r.added} added. ` : ''}${r.removed ? `${r.removed} taken out. ` : ''}${r.held ? `${r.held} left in, because the list looked wrong. ` : ''}${r.staffHeld ? `${vcPlural(r.staffHeld, 'teacher')} no longer in the course kept, because that’s most of them.` : ''}`);
     VisorRouter.render();
   } catch (e) { toast(e.message, 'err'); }
 }
