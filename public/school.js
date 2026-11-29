@@ -172,7 +172,7 @@ function schoolDrawRows() {
         <td><span class="pill ${ROLE_PILL[p.role] || 'pill-gray'}">${esc(schoolRoleLabel(p.role))}</span></td>
         <td class="roster-num">${p.grades.length ? esc(p.grades.join(', ')) : '–'}</td>
         <td><span class="pill ${SCHOOL_STATUS[p.status][1]}">${p.fromLms ? 'From your LMS' : SCHOOL_STATUS[p.status][0]}</span></td>
-        ${run ? `<td>${p.fromLms ? '' : ddHtml({ id: `sp-${p.id}`, btnClass: 'btn-icon', btn: I.gear, label: `Options: ${p.name || p.email}`, right: true, items: [
+        ${run ? `<td>${p.fromLms ? ddHtml({ id: `sp-${p.id}`, btnClass: 'btn-icon', btn: I.gear, label: `Options: ${p.name}`, right: true, items: [{ label: 'Take out of Visor', icon: I.trash, onclick: `schoolRemove(['${p.id}'])`, danger: true }] }) : ddHtml({ id: `sp-${p.id}`, btnClass: 'btn-icon', btn: I.gear, label: `Options: ${p.name || p.email}`, right: true, items: [
           { label: isStudentRow(p) ? 'Edit role and grades' : 'Edit role, grades and title', icon: I.edit, onclick: `openSchoolEdit(['${p.id}'])` },
           ...(p.status === 'joined' ? [] : [{ label: d.mailReady ? 'Send invite' : 'Copy invite link', icon: I.copy, onclick: d.mailReady ? `schoolSend(['${p.id}'])` : `schoolCopyLinks(['${p.id}'])` }, ...(d.mailReady ? [{ label: 'Copy invite link', icon: I.copy, onclick: `schoolCopyLinks(['${p.id}'])` }] : [])]),
           { label: 'Remove from school', icon: I.trash, onclick: `schoolRemove(['${p.id}'])`, danger: true }] })}</td>` : ''}
@@ -385,8 +385,8 @@ async function schoolSaveEdit(ids) {
   catch (e) { formError('seErr', e.message); }
 }
 async function schoolRemove(ids) {
-  const n = ids.length;
-  if (!await confirmModal(`Remove ${vcPlural(n, 'person', 'people')} from the school?`, 'Anyone who already joined leaves the school. Their account, classes and work stay.', { okLabel: 'Remove', danger: true })) return;
+  const n = ids.length, fromLms = ids.some(id => id.startsWith('u-'));
+  if (!await confirmModal(fromLms ? 'Take this person out of Visor?' : `Remove ${vcPlural(n, 'person', 'people')} from the school?`, fromLms ? 'They’re signed out, and can’t open Visor from your LMS again until you let them back (Your School, then LMS). Their work stays.' : 'Anyone who already joined leaves the school. Their account, classes and work stay.', { okLabel: fromLms ? 'Take out' : 'Remove', danger: true })) return;
   try { await api('/api/school/people/remove', { method: 'POST', body: { ids } }); sq.picked.clear(); await schoolReload(); toast('Removed'); }
   catch (e) { toast(e.message, 'err'); }
 }

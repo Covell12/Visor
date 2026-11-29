@@ -24,19 +24,22 @@ Open `http://127.0.0.1:4174`. The pretend Schoology is at a different site from 
 
 ## The flow
 
-1. **Login** (`/lti/login`): the platform says who to expect. Visor checks the platform is registered, makes a nonce and a signed state (HMAC, 10 minutes), and sends the browser to the platform.
-2. **Launch** (`/lti/launch`): the platform posts back a signed token. Visor checks the state, the signature (the platform's published key, RS256, 2048 bits or more), issuer, audience, expiry, issue time, nonce (used once), version, message type and deployment.
-3. **Admission:** the installation (deployment) must be linked to a school. The person gets an account, their course becomes a class, and they're enrolled.
-4. **A page in the frame** carries a token (HMAC, one hour) instead of a cookie. Its requests send it in a header.
-5. **Open** (`/lti/open`): a form post from that page starts Visor in a tab, where the cookie is first-party.
+1. **Registration.** A school's facilitator starts a connection and gets its own login address, its own key address and a redirect address. They put these in an app in their LMS, then give Visor the client ID (and, for an LMS other than Schoology, its addresses).
+2. **Login** (`/lti/login/<connection>`): the platform says who to expect. Visor checks the issuer and client ID against that connection, makes a nonce and a signed state (HMAC, 10 minutes), and sends the browser to the platform.
+3. **Launch** (`/lti/launch`): the platform posts back a signed token. Visor checks the state, the signature (the platform's published key, RS256, 2048 bits or more), issuer, audience, expiry, issue time, nonce (used once), version, message type and deployment.
+4. **Admission:** the installation (deployment) must be linked to a school, and neither it nor the person taken out. The person gets an account, their course becomes a class (made by a teacher, never an assistant), and they're enrolled.
+5. **A page in the frame** carries a token (HMAC, one hour) instead of a cookie. Its requests send it in a header. Every request checks the platform, installation, school, account and class again.
+6. **Open** (`/lti/open`): a form post from that page starts Visor in a tab, where the cookie is first-party.
 
 ## Who is trusted with what
 
 - **A platform is registered by a school's facilitator**, and works for that school alone. Anyone can create a school, so registering proves nothing about the platform. What it can do is limited to that school: make accounts and classes in it.
-- **An installation is linked only by a code** that the LMS shows to a teacher or administrator there, and that a facilitator of the school confirms. Knowing a client ID isn't enough. Another installation is linked by itself only when the platform says it's in the same organization (`tool_platform.guid`) as one already linked.
-- **Accounts belong to the platform and the person's id there**, never to an email address. They have no sign-in email, no password and no Google. An email the platform sends is shown to the class's teachers and used for nothing else. This is what stops a school's platform from claiming someone else's address: an account made by a launch can't be reached by signing in with that address, can't claim an invite waiting for it, and isn't joined to the account of whoever owns it. (Pre-hijacking.)
+- **Each connection has its own signing key and its own addresses.** This is what makes registering someone else's client ID and token address useless: Visor signs with that connection's key, which the victim's LMS doesn't publish, and the victim's launches go to the victim's login address, which the attacker can't change. (With one key for everyone, a connection naming a stranger's client ID and token address could have borrowed that school's access to its gradebook and class lists.)
+- **An installation is linked only by a code** that the LMS shows to a teacher or administrator there, and that a facilitator of the school confirms. Knowing a client ID isn't enough. Another installation is linked by itself only when the platform says it's in the same organization (`tool_platform.guid`) as one already linked, and never on an app shared by every school, or for one a facilitator forgot. On a shared app the code is shown only to an administrator of the platform. Every code for an installation is deleted once one is used.
+- **Accounts belong to the platform and the person's id there**, never to an email address. Their ids are made with a secret only the server has, so they can't be worked out. They have no sign-in email, no password and no Google. An email the platform sends is shown to the class's teachers (and the school's people list) and used for nothing else. This is what stops a school's platform from claiming someone else's address: an account made by a launch can't be reached by signing in with that address, can't claim an invite waiting for it, and isn't joined to the account of whoever owns it. (Pre-hijacking.)
 - **Teacher and student accounts are separate** for someone who's both.
 - **A page token** names one person, one class and at most one assignment, and is checked against the class at every use.
+- **Removal sticks.** Someone a facilitator takes out of Visor, or a teacher takes out of a class, isn't put back by launching or by the class list. A class list takes teachers off as well as students, when it's complete. Turning a connection off, or forgetting an installation, signs its people out and disconnects their extension, at once.
 
 ## What stops what
 
@@ -44,22 +47,24 @@ Open `http://127.0.0.1:4174`. The pretend Schoology is at a different site from 
 |---|---|
 | A forged or altered launch | Signature, issuer, audience, RS256 only |
 | A replayed launch | The nonce is used once, in a transaction |
-| A launch for another app or school | Audience; deployment must be linked to this school |
-| Another school registering your client ID | Registering links nothing. A clash is refused. The school whose launches arrive is the one that confirmed a code |
-| A launch from another assignment's course | The assignment must be in the launching course's class |
+| A launch for another app or school | Audience; its own login address; deployment must be linked to this school |
+| One school's connection using another's LMS | Separate signing keys; known LMSs' addresses can't be entered as another's |
+| A launch from another assignment's course | The assignment must be in the launching course's class. An item naming another class's assignment shows nothing about it |
 | Someone signing in as you through a page (login CSRF) | `/lti/open` needs our own page's Origin, the frame page shows your name, and a browser signed in as someone else is asked before switching |
-| A stolen frame page | The token is an hour old at most, can't be used as a cookie, and stops when the connection is turned off or you leave the class |
-| Server-side request forgery through registered addresses | https only, port 443, no redirects, private addresses refused at connect time (`lib/cite-lookup.js`) |
-| A bad class list emptying a class | Nobody is taken out if the list is empty, cut short, or drops more than half the class at once |
-| A platform down when a score is due | Scores wait in `ltiscore`, and are tried again from the teacher's page |
+| A stolen frame page | The token is an hour old at most, can't be used as a cookie, and stops when the connection is turned off, the installation is forgotten, or you leave the class or school |
+| Server-side request forgery through registered addresses | https only, port 443, no redirects, private addresses refused at connect time (`lib/cite-lookup.js`), and answers are limited in size |
+| A bad class list emptying or flooding a class | Nobody is taken out if the list is empty, cut short, or drops more than half the class at once. 400 students a class are read |
+| Account list filling up | Launches stop making accounts when the shared account document is 85% full |
+| A platform down when a score is due | Scores wait in `ltiscore`, worked out from the essay again each time, one column at a time, and are tried again from the teacher's page. A column that's gone is retired; a new one is sent what's already been returned |
+| A gradebook told something old | Each student's work is sent by one call at a time, worked out from the work at that moment, so what arrives last is what's true |
 
 ## What isn't done
 
 - The state isn't tied to the browser with a cookie (Firebase Hosting only passes `__session`, and browsers block third-party cookies). It's signed, single use and 10 minutes old at most. The protections above cover what's left.
 - The LTI Platform Storage handshake, LTI Submission Review and dynamic registration aren't supported.
-- There's no public-app listing yet. `LTI_SCHOOLOGY_CLIENT_ID` sets a shared client ID for one; a facilitator then links each installation as above.
-- Accounts live in one Firestore document, as the rest of Visor's do (1 MB compressed in all).
+- There's no public-app listing yet. `LTI_SCHOOLOGY_CLIENT_ID` sets a shared client ID for one (at `/lti/login` and `/lti/jwks`); a facilitator then links each installation as above, and can forget it.
+- Accounts live in one Firestore document, as the rest of Visor's do (1 MB compressed in all). Launches stop making accounts before it fills up, but a very large district would fill it. Moving accounts out of that document is the fix.
 
 ## Records
 
-`ltikey` (the signing key, private half only here and in Firestore, which only the server reads), `ltiplatform`, `ltideployment`, `lticontext`, `ltilink`, `ltiscore`, and the short-lived `ltideep`, `lticode`, `ltinonce`. Deleting a class or assignment clears its links and scores.
+`ltikey` (each connection's signing key and the secret its account ids are made with, only in Firestore, which only the server reads), `ltiplatform`, `ltideployment`, `lticontext`, `ltilink`, `ltiscore`, and the short-lived `ltideep`, `lticode`, `ltinonce`, `ltidiag` (what a platform sent, without what was in it). Deleting a class or assignment clears its links and scores.

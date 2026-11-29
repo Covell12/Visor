@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { loadFirestoreRepo } = require('./helpers/fakeFirebase');
 const { sign, verify } = require('../lib/session');
-const { createLti, platformId } = require('../lib/lti-service');
+const { createLti } = require('../lib/lti-service');
 const lti = require('../lib/lti');
 
 class HttpError extends Error { constructor(status, message) { super(message); this.status = status; } }
@@ -24,8 +24,9 @@ const launchOf = (sub, kind, over = {}) => ({
 
 test('firestore: the key is made once, even when asked for at the same moment', async () => {
   const { repo, svc } = make();
-  const all = await Promise.all(Array.from({ length: 6 }, () => svc.toolKeys()));
-  assert.strictEqual(new Set(all.map(k => k[0].kid)).size, 1);
+  const all = await Promise.all(Array.from({ length: 6 }, () => svc.toolKeys('p1')));
+  assert.strictEqual(new Set(all.map(k => k.keys[0].kid)).size, 1);
+  assert.strictEqual(new Set(all.map(k => k.idSecret)).size, 1);
   assert.strictEqual((await repo.listRecords('ltikey', {})).length, 1);
 });
 
@@ -41,7 +42,7 @@ test('firestore: a nonce works once, however many times it is tried at once', as
 
 test('firestore: a whole class opening Visor at once makes one class and one account each', async () => {
   const { repo, svc } = make();
-  const platform = { id: platformId('https://lms.test', 'c'), orgId: 'o1', lms: 'other', name: 'Sch', status: 'active' };
+  const platform = { id: 'pa', orgId: 'o1', lms: 'other', name: 'Sch', status: 'active' };
   await repo.putRecord('ltiplatform', platform);
   await repo.withCore(c => { c.orgs.o1 = { id: 'o1', name: 'School', facilitatorIds: ['f'] }; });
   // Linked the way a facilitator does it
@@ -63,7 +64,7 @@ test('firestore: a whole class opening Visor at once makes one class and one acc
 
 test('firestore: a score is told once, and kept for later when it can’t be', async () => {
   const { repo, svc } = make();
-  const platform = { id: platformId('https://lms.test', 'c2'), orgId: 'o1', lms: 'other', name: 'Sch', status: 'active', tokenUrl: 'https://lms.test/t', clientId: 'c2' };
+  const platform = { id: 'pb', orgId: 'o1', lms: 'other', name: 'Sch', status: 'active', tokenUrl: 'https://lms.test/t', clientId: 'c2' };
   await repo.putRecord('ltiplatform', platform);
   await repo.withCore(c => { c.users.u1 = { id: 'u1', firstName: 'A', lastName: 'B', role: 'student', lms: { platformId: platform.id, sub: 'sam' } }; });
   await repo.putRecord('assignment', { id: 'a1', classId: 'k1', lmsPoints: 50 });
@@ -78,8 +79,8 @@ test('firestore: a score is told once, and kept for later when it can’t be', a
   fail = true;
   await repo.updateRecord('doc', 'd1', d => { d.status = 'returned'; d.feedback = { score: 45, outOf: 50 }; });
   await svc.docChanged('d1');
-  const waiting = await repo.getRecord('ltiscore', 'd1');
-  assert.deepStrictEqual([waiting.status, waiting.want.given, waiting.attempts, waiting.error], ['failed', 45, 1, 'down']);
+  const waiting = await repo.getRecord('ltiscore', 'd1'), col = waiting.columns.l1;
+  assert.deepStrictEqual([waiting.status, col.attempts, col.error, col.sent.activity], ['failed', 1, 'down', 'Submitted']);
   fail = false;
   assert.deepStrictEqual(await svc.resend('a1'), { tried: 1, sent: 1 });
   assert.strictEqual((await repo.getRecord('ltiscore', 'd1')).status, 'sent');

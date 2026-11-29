@@ -14,13 +14,13 @@ This page is for whoever sets it up. Teachers and students don't need it.
 
 ## 1. Get Visor's addresses
 
-In Visor, go to **Your School**, then **LMS**. Choose **Schoology**. Three addresses are listed with **Copy** buttons:
+In Visor, go to **Your School**, then **LMS**. Choose **Schoology**, then **Get Visor's addresses**. Three addresses are listed with **Copy** buttons. They're yours alone: each connection has its own signing key, so use the ones shown, not another school's.
 
-| Schoology calls it | Visor's address |
+| Schoology calls it | Looks like |
 |---|---|
-| OIDC Login Init URL | `https://visor-ed.com/lti/login` |
+| OIDC Login Init URL | `https://visor-ed.com/lti/login/<your connection>` |
 | Redirect URLs | `https://visor-ed.com/lti/launch` |
-| JWKS URL | `https://visor-ed.com/lti/jwks.json` |
+| JWKS URL | `https://visor-ed.com/lti/jwks/<your connection>` |
 
 ## 2. Create the app in Schoology
 
@@ -84,10 +84,11 @@ In your first course, please check these. They depend on Schoology, and a simula
 
 ## If something goes wrong
 
-- **"Visor isn't connected here yet":** the Client ID isn't saved under Your School, or a different app's Client ID was pasted.
-- **"That launch ... a key this platform doesn't publish" / signature errors:** the JWKS address in Schoology is wrong, or the app was copied from another.
+- **"Visor isn't connected here yet":** the Client ID isn't saved under Your School, or a different app's Client ID was pasted. The page shows the Client ID Schoology sent and the one saved, so you can compare.
+- **"That launch ... a key this platform doesn't publish" / signature errors:** the JWKS address in Schoology is wrong (it has to be this connection's), or the app was copied from another.
 - **"Visor couldn't tell your role":** open it from inside a course, not from your dashboard.
 - **Scores aren't going:** open the assignment in Visor. The box on the right says how many were sent, and has **Send again**.
+- **Someone should lose access:** remove a student from the course in Schoology, then **Update class list** in Visor (or they're taken out the next time a teacher opens the item). To take someone out of Visor completely: **Your School**, the gear by their name, **Take out of Visor**. They're signed out at once. **Your School**, **LMS** lists who's been taken out.
 - **Turn it off:** **Your School**, **LMS**, **Turn off**. Nobody can launch, and no scores are sent. Classes and essays stay.
 
 ## Limits worth knowing

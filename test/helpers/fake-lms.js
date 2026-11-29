@@ -31,7 +31,8 @@ class FakeLms {
     this.issuer = this.base;
   }
   stop() { return new Promise(r => this.server.close(r)); }
-  config() { return { lms: 'other', name: 'Fake Schoology', issuer: this.issuer, clientId: this.clientId, authUrl: `${this.base}/auth`, tokenUrl: `${this.base}/token`, jwksUrl: `${this.base}/jwks` }; }
+  // What a facilitator types about it, once they've been given Visor's addresses
+  config() { return { name: 'Fake Schoology', issuer: this.issuer, clientId: this.clientId, authUrl: `${this.base}/auth`, tokenUrl: `${this.base}/token`, jwksUrl: `${this.base}/jwks` }; }
   async handle(req, res) {
     const u = new URL(req.url, this.base);
     let body = '';
@@ -56,6 +57,9 @@ class FakeLms {
     const scope = this.tokens.get(String(req.headers.authorization || '').replace('Bearer ', '')) || '';
     if (u.pathname.endsWith('/scores') && req.method === 'POST') {
       if (!scope.includes(SCORE)) return answer(401, { error: 'scope' });
+      const wait = this.delays?.length ? this.delays.shift() : this.delayMs;
+      if (wait) await new Promise(r => setTimeout(r, wait));
+      if (this.gone?.has(u.pathname.replace(/\/scores$/, ''))) { this.deadTries = (this.deadTries || 0) + 1; return answer(404, { error: 'gone' }); }
       if (this.rejectScores > 0) { this.rejectScores--; return answer(500, { error: 'nope' }); }
       if (req.headers['content-type'] !== 'application/vnd.ims.lis.v1.score+json') return answer(415, {});
       this.scores.push({ lineitem: u.pathname.replace(/\/scores$/, ''), query: u.search, ...JSON.parse(body) });
@@ -90,7 +94,7 @@ async function launch(tool, lms, opts) {
   const target = opts.target || `${tool}/lti/launch`;
   const q = new URLSearchParams({ iss: opts.iss || lms.issuer, login_hint: 'hint-1', target_link_uri: target, lti_message_hint: 'mh' });
   if (opts.clientId !== null) q.set('client_id', opts.clientId || lms.clientId);
-  const login = await fetch(`${tool}/lti/login?${q}`, { redirect: 'manual', method: opts.loginMethod || 'GET', headers: {} });
+  const login = await fetch(`${lms.loginUrl || `${tool}/lti/login`}?${q}`, { redirect: 'manual', method: opts.loginMethod || 'GET', headers: {} });
   if (login.status !== 302) return { status: login.status, html: await login.text(), data: null, login };
   const to = new URL(login.headers.get('location')), state = to.searchParams.get('state'), nonce = to.searchParams.get('nonce');
   const claims = lms.claims({ ...opts, nonce: opts.nonce ?? nonce, target });

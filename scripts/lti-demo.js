@@ -33,7 +33,7 @@ class DemoLms extends FakeLms {
     const who = u.searchParams.get('as') || 'ada';
     const nav = `<header><b>Pretend Schoology</b><span>English 10: Period 3</span><a href="/?as=${who}">Course</a><a href="/grades?as=${who}">Gradebook</a><a href="/people?as=${who}">People</a><span style="margin-left:auto">You are <select onchange="location='?as='+this.value">${Object.entries(PEOPLE).map(([k, p]) => `<option value="${k}" ${k === who ? 'selected' : ''}>${p.given} (${p.role})</option>`).join('')}</select></span></header>`;
     // The iframe starts a launch by going to Visor's login address
-    const start = (extra) => `${TOOL}/lti/login?${new URLSearchParams({ iss: this.issuer, client_id: this.clientId, login_hint: Buffer.from(JSON.stringify({ as: who, ...extra })).toString('base64url'), target_link_uri: `${TOOL}/lti/launch`, lti_message_hint: 'x' })}`;
+    const start = (extra) => `${this.loginUrl}?${new URLSearchParams({ iss: this.issuer, client_id: this.clientId, login_hint: Buffer.from(JSON.stringify({ as: who, ...extra })).toString('base64url'), target_link_uri: `${TOOL}/lti/launch`, lti_message_hint: 'x' })}`;
     if (u.pathname === '/') {
       const open = u.searchParams.get('open'), dl = u.searchParams.get('dl');
       const src = dl ? start({ deep: 1 }) : open ? start({ link: open, custom: this.items.find(i => i.id === open)?.custom || {}, title: this.items.find(i => i.id === open)?.title || 'Link' }) : '';
@@ -56,7 +56,7 @@ class DemoLms extends FakeLms {
     if (u.pathname === '/dl-return' && req.method === 'POST') {
       let body = '';
       for await (const c of req) body += c;
-      const jwt = lti.decodeJwt(new URLSearchParams(body).get('JWT')), keys = (await (await fetch(`${TOOL}/lti/jwks.json`)).json()).keys;
+      const jwt = lti.decodeJwt(new URLSearchParams(body).get('JWT')), keys = (await (await fetch(this.toolJwks)).json()).keys;
       if (!lti.checkSignature(jwt, keys[0])) return html('<main><h3>That answer wasn’t signed by Visor.</h3></main>', 400);
       for (const it of jwt.payload[lti.CLAIM.dlContentItems]) {
         const custom = { ...it.custom };
@@ -75,7 +75,7 @@ class DemoLms extends FakeLms {
   lms.pageSize = 50;
   lms.server = require('http').createServer((req, res) => lms.handle(req, res).catch(e => { res.writeHead(500); res.end(e.message); }));
   await new Promise(r => lms.server.listen(LMS_PORT, '127.0.0.1', r));
-  lms.base = `http://127.0.0.1:${LMS_PORT}`; lms.issuer = lms.base; lms.toolJwks = `${TOOL}/lti/jwks.json`;
+  lms.base = `http://127.0.0.1:${LMS_PORT}`; lms.issuer = lms.base;
 
   const visor = spawn(process.execPath, ['server.js'], { cwd: path.join(__dirname, '..'), stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PORT: '4173', PUBLIC_URL: TOOL, MAIL_TRANSPORT: 'memory', PGLITE_DIR: path.join(DATA, 'db'), VISOR_AUDIO_DIR: path.join(DATA, 'audio'), VISOR_IMAGE_DIR: path.join(DATA, 'img'), VISOR_DEV_LOGIN: '1', VISOR_PLATFORM: 'local', DATABASE_URL: '', GEMINI_API_KEY: '', GEMINI_VIA: 'apikey', LTI_ALLOW_LOCAL: '1', NODE_ENV: 'development', SESSION_SECRET: 'demo-only' } });
   const stop = () => { visor.kill(); lms.server.close(); fs.rmSync(DATA, { recursive: true, force: true }); process.exit(0); };
@@ -86,7 +86,10 @@ class DemoLms extends FakeLms {
   const jar = { cookie: '' };
   const call = async (method, url, body) => { const r = await fetch(TOOL + url, { method, headers: { 'Content-Type': 'application/json', ...(jar.cookie ? { Cookie: jar.cookie } : {}) }, body: body ? JSON.stringify(body) : undefined }); const set = r.headers.get('set-cookie'); if (set) jar.cookie = set.split(';')[0]; return { status: r.status, data: await r.json().catch(() => null) }; };
   const signed = await call('POST', '/api/auth/signup', { email: 'facilitator@demo.test', password: 'demo-only-1', firstName: 'Fay', lastName: 'Facilitator', role: 'teacher', schoolName: 'Demo School' });
-  const reg = await call('POST', '/api/school/lms', lms.config());
+  // Its addresses first, then (as in a real LMS, once the app has them) its client ID
+  const draft = (await call('POST', '/api/school/lms', { lms: 'other' })).data?.platform;
+  if (draft) { lms.loginUrl = draft.urls.login; lms.toolJwks = draft.urls.jwks; }
+  const reg = draft ? await call('PATCH', `/api/school/lms/${draft.id}`, lms.config()) : { status: 0 };
   if (signed.status !== 200 || reg.status !== 200) { console.error('setup failed', signed.data, reg.data); return stop(); }
   console.log(`\n  Pretend Schoology: http://127.0.0.1:${LMS_PORT}\n  Visor:             ${TOOL}\n  Facilitator:       facilitator@demo.test / demo-only-1\n\n  Open the pretend Schoology as Ada (a teacher). Visor shows a link: open it signed in as the\n  facilitator (in another browser window, ${TOOL}) and confirm. Then go back and open it again.\n  Ctrl+C stops everything and deletes the demo's data.\n`);
 })();

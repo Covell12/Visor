@@ -467,10 +467,10 @@ app.post('/api/auth/signup', ah(async (req, res) => {
     if (org) placeInSchool(user, org);
     if (invite) joinSchool(core, user, own(core.orgs, invite.org.id), invite.person);
     joinClassesOnSignIn(core, user, role === 'student' ? classCode : null);
-    return { user: selfUser(user, core), id };
+    return { user: selfUser(user, core), id, sessionEpoch: user.sessionEpoch };
   });
   if (invite) await repo.deleteRecord('schoolinvite', invite.record.id);
-  req.session.userId = out.id;
+  signIn(req, out);
   res.json({ user: out.user });
 }));
 
@@ -624,7 +624,7 @@ app.post('/api/auth/google/signup', ah(async (req, res) => {
     let user = Object.values(core.users).find(u => u.email === g.email);
     if (user) { // account was created meanwhile (double submit, race with another tab)
       if (!user.googleSub) { user.googleSub = g.sub; delete user.passwordHash; delete user.passwordSalt; }
-      return { user: selfUser(user, core), id: user.id };
+      return { user: selfUser(user, core), id: user.id, sessionEpoch: user.sessionEpoch };
     }
     const id = uid();
     if (!invite) checkStudentAge(core, { role, email: g.email, over13 });
@@ -634,10 +634,10 @@ app.post('/api/auth/google/signup', ah(async (req, res) => {
     if (org) placeInSchool(user, org);
     if (invite) joinSchool(core, user, own(core.orgs, invite.org.id), invite.person);
     joinClassesOnSignIn(core, user, role === 'student' ? classCode : null);
-    return { user: selfUser(user, core), id: user.id };
+    return { user: selfUser(user, core), id: user.id, sessionEpoch: user.sessionEpoch };
   });
   if (invite) await repo.deleteRecord('schoolinvite', invite.record.id);
-  req.session.userId = out.id;
+  signIn(req, out);
   res.json({ user: out.user });
 }));
 
@@ -873,8 +873,9 @@ app.post('/api/school/classes/:id/teachers', requireAuth, ah(async (req, res) =>
       const to = here(moveTo), was = classes.staffRole(cls, u.id);
       if (!was) throw new HttpError(404, 'That teacher isn’t in this class');
       classes.removeTeacher(cls, u.id);
+      if (u.lms) classes.keepOut(cls, u.id);
       if (!classes.staffRole(to, u.id)) classes.assignTeacher(to, u.id, was);
-    } else if (role === null) classes.removeTeacher(cls, u.id);
+    } else if (role === null) { classes.removeTeacher(cls, u.id); if (u.lms) classes.keepOut(cls, u.id); }
     else {
       // A class's term is its owner's, so a new owner gets it too
       const term = role === 'owner' ? termOfClass(core, cls) : null;
@@ -1013,6 +1014,9 @@ app.post('/api/school/people/update', requireAuth, ah(async (req, res) => {
 app.post('/api/school/people/remove', requireAuth, ah(async (req, res) => {
   const { core, org } = await schoolToRun(req);
   const ids = new Set(Array.isArray(req.body?.ids) ? req.body.ids.map(String) : []);
+  // People from an LMS have no place on the list: they're kept out instead
+  let outOfLms = 0;
+  for (const id of ids) if (id.startsWith('u-') && await ltiHooks.blockPerson(org.id, id.slice(2), meOrThrow(req, core).id)) outOfLms += 1;
   const leaving = (await schoolRoster(org.id)).people.filter(p => ids.has(p.id)).map(p => p.email);
   for (const u of membersOf(core, org).filter(x => leaving.includes(x.email))) {
     const owned = Object.values(core.classes).filter(c => c.orgId === org.id && c.teacherId === u.id && !c.archived).length;
@@ -1037,7 +1041,7 @@ app.post('/api/school/people/remove', requireAuth, ah(async (req, res) => {
   });
   for (const x of left) await endClassSessions(x.userId, x.classId);
   await syncFacilitators(org.id);
-  res.json({ removed: gone.length });
+  res.json({ removed: gone.length + outOfLms });
 }));
 
 // ---- Terms ----
@@ -1532,7 +1536,7 @@ function publicProject(core, project, me, { resources, resourceCount } = {}) {
     id: project.id, name: project.name, code: isTeacher ? project.code : undefined,
     teacher: isTeacher ? publicUser(core.users[project.teacherId]) : nameOnly(core.users[project.teacherId]),
     teachers: projectTeacherIds(core, project).map(id => own(core.users, id)).filter(Boolean).map(u => ({ ...(isTeacher ? publicUser(u) : nameOnly(u)), ...(cls && classes.staffRole(cls, u.id) === 'assistant' ? { assistant: true } : {}) })),
-    students: project.studentIds.map(id => publicUser(core.users[id])).filter(Boolean),
+    students: project.studentIds.map(id => publicUser(core.users[id])).filter(Boolean).map(p => (p.fromLms && !isTeacher ? { ...p, email: '' } : p)),
     showAnalysis: !!project.showAnalysis, isTeacher, createdAt: project.createdAt,
     classId: project.classId || null, assignmentId: project.assignmentId || null,
     hasAnalysis: !!project.lastAnalyzedAt, lastAnalyzedAt: project.lastAnalyzedAt || null,
@@ -1609,8 +1613,8 @@ app.post('/api/projects/:id/students', requireAuth, ah(async (req, res) => {
   const { core, got } = await repo.withCore(core => {
     const got = projectFor(req, core);
     if (!got.isTeacher) throw new HttpError(403, 'only the teacher can add students');
-    const student = core.users[req.body?.userId];
-    if (!student || student.role !== 'student') throw new HttpError(404, 'student not found');
+    const student = own(core.users, req.body?.userId);
+    if (!student || student.role !== 'student' || (student.lms && student.orgId !== got.me.orgId)) throw new HttpError(404, 'student not found');
     if (!got.project.studentIds.includes(student.id)) got.project.studentIds.push(student.id);
     return { core, got };
   });
@@ -1886,7 +1890,7 @@ async function analyzeProject(core, project) {
   if (!resources.length) throw new HttpError(400, 'Add at least one resource first');
   const members = projectPeople(core, project);
   const students = members.filter(m => m.role === 'student');
-  for (const m of members) m.email = emailOf(core.users[m.id]) || null;
+  for (const m of members) m.email = core.users[m.id]?.email || null;
 
   const people = [];
   const getPerson = ({ id, name, email }) => {
@@ -2276,6 +2280,9 @@ app.post('/api/classes/:id/students', requireAuth, ah(async (req, res) => {
   const gate = (email, u) => (!listed || u?.orgId === org.id ? 'in' : listed.has(email) ? 'wait' : 'no');
   const out = await repo.withCore(core => {
     const got = teacherClass(req, core);
+    // (An LMS account is only for the teachers of its own school)
+    const named = req.body?.userId ? own(core.users, req.body.userId) : null;
+    if (named?.lms && named.orgId !== got.me.orgId) throw new HttpError(404, 'student not found');
     const result = classes.addStudents(core, got.cls, req.body || {}, gate);
     return { result, cls: publicClass(core, got.cls, got.me) };
   });
@@ -2291,6 +2298,7 @@ app.delete('/api/classes/:id/students/:userId', requireAuth, ah(async (req, res)
     const got = teacherClass(req, core);
     cid = got.cls.id;
     classes.removeStudent(got.cls, userId);
+    if (own(core.users, userId)?.lms) classes.keepOut(got.cls, userId);
     for (const p of Object.values(core.projects)) if (p.classId === cid) p.studentIds = p.studentIds.filter(id => id !== userId);
     return publicClass(core, got.cls, got.me);
   });
@@ -2332,6 +2340,7 @@ app.delete('/api/classes/:id/teachers/:userId', requireAuth, ah(async (req, res)
     // Removing the owner is refused below (400), whoever asks
     if (!got.canManageStaff && userId !== got.me.id && userId !== got.cls.teacherId) throw new HttpError(403, STAFF_ONLY_MESSAGE);
     classes.removeTeacher(got.cls, userId);
+    if (own(core.users, userId)?.lms && userId !== got.me.id) classes.keepOut(got.cls, userId);
     // They saw the class's group-project codes, which work without signing in: new codes
     for (const p of Object.values(core.projects)) if (p.classId === got.cls.id) p.code = newProjectCode(core);
     return userId === got.me.id ? { ok: true, left: true } : { class: publicClass(core, got.cls, got.me) };
@@ -2645,8 +2654,11 @@ app.get('/api/assignments/:id', requireAuth, ah(async (req, res) => {
   const classInfo = {
     id: cls.id, name: cls.name, color: classes.colorFor(cls), background: classes.publicBackground(cls), archived: !!cls.archived,
     teacher: { id: cls.teacherId, name: fullName(core.users[cls.teacherId]) }, teachers: publicTeachers(core, cls), isOwner: got.isOwner,
-    studentCount: cls.studentIds.length, ...classPlace(core, cls)
+    studentCount: cls.studentIds.length
   };
+  // (So the page doesn't say a class with a school isn't in one)
+  const inSchool = got.isTeacher ? classPlace(core, cls).school : null;
+  if (inSchool) classInfo.school = inSchool;
   if (got.isTeacher) Object.assign(classInfo, { joinCode: cls.joinCode, joinOpen: cls.joinOpen !== false, canManageStaff: classes.canManageStaff(cls, got.me.id), advisorCount: (cls.advisorIds || []).length });
   // The folders above it, top first, for the breadcrumb
   const folderPath = materials.folderPath(materials.tidy(await repo.listRecords('folder', { classId: cls.id }), []).folders, a.folderId);
@@ -3245,7 +3257,7 @@ async function afterSessionEnded(s, a) {
     if (d.lease?.sessionId === s.id) d.lease = null;
     if (autoSubmit && d.status !== 'submitted') { d.status = 'submitted'; d.submittedAt = s.endedAt || now(); d.reopened = false; d.autoSubmitted = true; }
   });
-  if (autoSubmit) { await ltiScore(s.docId); }
+  if (autoSubmit) ltiScore(s.docId); // (not waited for: a class can end together)
   if (autoSubmit) await repo.updateRecord('session', s.id, x => { if (!x.events.some(e => e.type === 'submit')) sessionsLib.addEvent(x, { t: Date.parse(x.endedAt || now()), type: 'submit', auto: true }); });
   await syncDocStats(s.docId);
 }

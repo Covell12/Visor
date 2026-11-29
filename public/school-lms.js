@@ -17,18 +17,23 @@ VisorRouter.add('/school/lms', async el => {
 
 const lmsTime = iso => (iso ? timeAgo(iso) : 'never');
 function lmsDraw() {
-  const d = lm.data;
+  const d = lm.data, draft = d.drafts.find(x => x.lms === lm.kind);
   $('routeView').innerHTML = `<div class="page narrow lms-page">
     <header class="lms-head"><a href="/school" data-link class="tiny">Your School</a><h1>LMS connections</h1>
       <p class="muted">Connect Schoology, or another LMS, so teachers can add Visor assignments to their courses, students are signed in for them, and scores go to the gradebook. You need to be able to add an app in your LMS.</p></header>
-    ${d.platforms.length ? d.platforms.map(lmsCardHtml).join('') : '<div class="callout">Nothing is connected yet. The steps below take about 10 minutes.</div>'}
+    ${d.platforms.length || d.shared ? `${d.platforms.map(lmsCardHtml).join('')}${lmsSharedHtml(d.shared)}` : '<div class="callout">Nothing is connected yet. The steps below take about 10 minutes.</div>'}
+    ${d.blocked.length ? `<section class="card card-pad lms-card"><h2>Taken out of Visor</h2><p class="muted small">These people from your LMS can’t open Visor. Their work stays.</p><ul class="lms-installs">${d.blocked.map(b => `<li><span class="grow">${esc(b.name)}</span><span class="tiny muted">${esc(timeAgo(b.at))}</span><button class="linklike" onclick="lmsRestore('${esc(b.id)}')">Let them back</button></li>`).join('')}</ul></section>` : ''}
     <section class="card card-pad lms-setup"><h2>${d.platforms.length ? 'Add another connection' : 'Set it up'}</h2>
       <div class="field"><label for="lmsKind">Your LMS</label><select id="lmsKind" class="input" onchange="lm.kind=this.value;lmsDraw()">${Object.entries(LMS_KINDS).map(([k, t]) => `<option value="${k}" ${k === lm.kind ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      ${lmsStepsHtml()}</section></div>`;
+      ${draft ? lmsStepsHtml(draft) : `<p>First get this connection’s own addresses. You’ll put them in your LMS, then come back with the client ID it gives you.</p><button class="btn btn-primary" onclick="lmsStart()">Get Visor’s addresses</button>`}</section></div>`;
+}
+async function lmsStart() {
+  try { await api('/api/school/lms', { method: 'POST', body: { lms: lm.kind } }); lm.data = await api('/api/school/lms'); lmsDraw(); }
+  catch (e) { toast(e.message, 'err'); }
 }
 const lmsCopy = (label, value) => `<div class="lms-copy"><div><div class="tiny muted">${label}</div><code>${esc(value)}</code></div><button class="btn btn-ghost btn-sm" onclick="copyText('${esc(value)}','Copied')">Copy</button></div>`;
-function lmsStepsHtml() {
-  const t = lm.data.tool, k = lm.kind, name = LMS_KINDS[k];
+function lmsStepsHtml(draft) {
+  const t = draft.urls, k = lm.kind;
   const fields = `${lmsCopy('OIDC login initiation URL', t.login)}${lmsCopy('Redirect URL', t.redirect)}${lmsCopy('Public keys (JWKS) URL', t.jwks)}`;
   const where = k === 'schoology' ? `<li>In Schoology, go to <b>App Center</b>, then <b>My Developer Apps</b>, then <b>Add App</b>. (This needs the “Develop apps” permission, which a system administrator gives.)</li>
       <li>Under <b>Type of App</b> choose <b>LTI 1.3 External Tool</b>. Set <b>Category</b> to Technology, and <b>Can be installed for</b> to <b>Courses</b>, with <b>Course Materials</b> and <b>External Tool</b> on.</li>
@@ -43,21 +48,32 @@ function lmsStepsHtml() {
     ${k === 'other' ? '<div class="field"><label for="lmsName">What to call it</label><input id="lmsName" class="input" maxlength="60" placeholder="Moodle" /></div>' : ''}
     <div class="field"><label for="lmsClient">Client ID</label><input id="lmsClient" class="input" maxlength="255" autocomplete="off" spellcheck="false" /></div>${more}
     <div id="lmsErr" class="form-error hidden"></div>
-    <button class="btn btn-primary" onclick="lmsSave()">Save connection</button>
-    <p class="muted small lms-next">Then install the app in ${k === 'other' ? 'your LMS' : name}${k === 'schoology' ? ' under <b>App Center</b>, <b>Organization Apps</b>, for the courses that should have it' : ''}. Open it from a course as a teacher: Visor shows a link there, and you open it here to confirm, once.</p>`;
+    <button class="btn btn-primary" onclick="lmsSave('${draft.id}')">Save connection</button>
+    <p class="muted small lms-next">Then install the app in ${k === 'other' ? 'your LMS' : 'Schoology'}${k === 'schoology' ? ' under <b>App Center</b>, <b>Organization Apps</b>, for the courses that should have it' : ''}. Open it from a course as a teacher: Visor shows a link there, and you open it here to confirm, once.</p>`;
 }
-async function lmsSave() {
-  const body = { lms: lm.kind, clientId: $('lmsClient').value.trim(), name: $('lmsName')?.value || '' };
+async function lmsSave(id) {
+  const body = { clientId: $('lmsClient').value.trim(), name: $('lmsName')?.value || '' };
   for (const f of ['issuer', 'authUrl', 'tokenUrl', 'jwksUrl']) if ($(`lmsF-${f}`)) body[f] = $(`lmsF-${f}`).value.trim();
-  try { await api('/api/school/lms', { method: 'POST', body }); lm.data = await api('/api/school/lms'); lmsDraw(); toast('Connection saved'); }
+  try { await api(`/api/school/lms/${id}`, { method: 'PATCH', body }); lm.data = await api('/api/school/lms'); lmsDraw(); toast('Connection saved'); }
   catch (e) { formError('lmsErr', e.message); }
+}
+// Addresses again, for looking at the connection in the LMS
+const lmsUrlsHtml = p => `<details class="lms-diag"><summary>Its addresses</summary>${lmsCopy('OIDC login initiation URL', p.urls.login)}${lmsCopy('Redirect URL', p.urls.redirect)}${lmsCopy('Public keys (JWKS) URL', p.urls.jwks)}</details>`;
+const lmsInstallsHtml = (list, pid) => `<ul class="lms-installs">${list.map(i => `<li><span class="pill ${i.status === 'linked' ? 'pill-green' : 'pill-amber'}">${i.status === 'linked' ? 'Connected' : 'Waiting for a link'}</span><span class="grow">${esc(i.name || 'Installation')}</span><span class="tiny muted">opened ${lmsTime(i.lastLaunchAt)}</span>${i.status === 'linked' ? `<button class="linklike" onclick="lmsForget('${pid}','${i.id}')">Disconnect</button>` : ''}</li>`).join('')}</ul>`;
+// An app listed for every school: there's nothing to register, only installations
+function lmsSharedHtml(s) {
+  return s ? `<section class="card card-pad lms-card"><h2>${esc(s.name)} (Visor’s own app)</h2><p class="tiny muted">Connected by opening Visor from your LMS.</p>${lmsInstallsHtml(s.deployments, 'shared-schoology')}</section>` : '';
+}
+async function lmsRestore(id) {
+  try { await api(`/api/school/lms/people/${id}/restore`, { method: 'POST', body: {} }); lm.data = await api('/api/school/lms'); lmsDraw(); toast('They can open Visor again'); }
+  catch (e) { toast(e.message, 'err'); }
 }
 // What the LMS has sent lately, as a list of what's there and what isn't. Only
 // whether each part was there: Visor doesn't keep what was in it.
 const LMS_CODES = {
   signature: 'A launch wasn’t signed with the LMS’s key. Check the JWKS address in the LMS.', 'unknown-key': 'The LMS signed with a key Visor couldn’t find. Check the JWKS address, or wait a minute if it just changed its keys.', iss: 'A launch came from another LMS.', aud: 'A launch was for a different client ID.',
   expired: 'Someone opened an old launch.', iat: 'Someone opened an old launch.', nonce: 'A launch didn’t match the request Visor started.', state: 'A sign-in took longer than 10 minutes.', replay: 'A launch was opened twice.', anonymous: 'The LMS didn’t say who someone was. Check its privacy setting.', deployment: 'A launch didn’t say which installation it was from.',
-  keys: 'Visor couldn’t reach the LMS’s keys address.', version: 'The LMS used an older version of LTI.', message: 'The LMS opened Visor in a way it doesn’t handle.', target: 'The LMS asked for an address that isn’t Visor’s.', 'return-url': 'The LMS didn’t say where to send a new assignment.', 'platform-error': 'The LMS stopped the sign-in itself.', installations: 'Too many installations are waiting to be linked.'
+  keys: 'Visor couldn’t reach the LMS’s keys address.', version: 'The LMS used an older version of LTI.', message: 'The LMS opened Visor in a way it doesn’t handle.', target: 'The LMS asked for an address that isn’t Visor’s.', 'login-client': 'Someone opened an app with another client ID. Check the one in the LMS against the one saved here.', 'login-iss': 'A launch came from an LMS other than the one saved here.', full: 'Visor is full: it can’t take more people from your school.', data: 'The LMS sent something Visor couldn’t send back.', 'return-url': 'The LMS didn’t say where to send a new assignment.', 'platform-error': 'The LMS stopped the sign-in itself.', installations: 'Too many installations are waiting to be linked.'
 };
 function lmsDiagHtml(d) {
   if (!d) return '<p class="muted small">Nobody has opened Visor from this LMS yet. What it sends shows here once someone does.</p>';
@@ -84,9 +100,9 @@ function lmsCardHtml(p) {
   return `<section class="card card-pad lms-card"><div class="lms-card-h"><div><h2>${esc(p.name)}</h2><div class="tiny muted">Client ID ${esc(p.clientId)} · ${vcPlural(p.courses, 'course')} in Visor</div></div>
       <span class="pill ${on ? 'pill-green' : 'pill-gray'}">${on ? 'On' : 'Off'}</span>
       <button class="btn btn-ghost btn-sm" onclick="lmsTurn('${p.id}',${!on})">${on ? 'Turn off' : 'Turn on'}</button></div>
-    ${p.deployments.length ? `<ul class="lms-installs">${p.deployments.map(i => `<li><span class="pill ${i.status === 'linked' ? 'pill-green' : 'pill-amber'}">${i.status === 'linked' ? 'Connected' : 'Waiting for a link'}</span><span class="grow">${esc(i.name || 'Installation')}</span><span class="tiny muted">opened ${lmsTime(i.lastLaunchAt)}</span>${i.status === 'linked' ? `<button class="linklike" onclick="lmsForget('${p.id}','${i.id}')">Disconnect</button>` : ''}</li>`).join('')}</ul>`
+    ${p.deployments.length ? lmsInstallsHtml(p.deployments, p.id)
       : `<p class="muted small">No installations yet. Install the app, then open it from a course.</p>`}
-    ${lmsDiagHtml(p.diagnostics)}</section>`;
+    ${lmsDiagHtml(p.diagnostics)}${lmsUrlsHtml(p)}</section>`;
 }
 async function lmsTurn(id, on) {
   if (!on && !await confirmModal('Turn this connection off?', 'Nobody will be able to open Visor from that LMS, and scores won’t be sent. Classes and essays stay.', { okLabel: 'Turn off' })) return;

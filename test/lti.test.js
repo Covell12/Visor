@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const lti = require('../lib/lti');
 const ltiHttp = require('../lib/lti-http');
 const { R } = require('./helpers/fake-lms');
-const { nameFor, standing, accountId, classIdFor, platformId } = require('../lib/lti-service');
+const { nameFor, standing, secretId, deploymentKey, contextKey, linkKey } = require('../lib/lti-service');
 const { checkSignature } = lti;
 
 const CL = lti.CLAIM;
@@ -92,9 +92,11 @@ test('roles: the course decides, not the institution', () => {
   assert.deepStrictEqual(lti.classifyRoles(R.teacher), { kind: 'teacher', assistant: false });
   assert.strictEqual(kind(R.student), 'student');
   assert.deepStrictEqual(lti.classifyRoles(R.ta), { kind: 'teacher', assistant: true });
+  assert.strictEqual(kind(['http://purl.imsglobal.org/vocab/lis/v2/membership/Learner#Instructor']), 'student', 'the part before # is what it’s a kind of');
+  assert.deepStrictEqual(lti.classifyRoles(['http://purl.imsglobal.org/vocab/lis/v2/institution/person#Administrator', 'http://purl.imsglobal.org/vocab/lis/v2/membership#Instructor']), { kind: 'teacher', assistant: false, admin: true });
   assert.strictEqual(kind(R.mentor), 'mentor');
   assert.strictEqual(kind(R.admin), 'admin');
-  assert.strictEqual(kind(['http://purl.imsglobal.org/vocab/lis/v2/membership#ContentDeveloper']), 'teacher');
+  assert.deepStrictEqual(lti.classifyRoles(['http://purl.imsglobal.org/vocab/lis/v2/membership#ContentDeveloper']), { kind: 'teacher', assistant: true });
   assert.strictEqual(kind(['Learner']), 'student', 'short names, as a class list may send them');
   assert.strictEqual(kind(['Instructor']), 'teacher');
   assert.strictEqual(kind(['http://purl.imsglobal.org/vocab/lis/v2/institution/person#Student', 'http://purl.imsglobal.org/vocab/lis/v2/institution/person#Administrator']), 'admin', 'being a student somewhere doesn’t make you one here');
@@ -166,6 +168,18 @@ test('what a student’s work says, as the gradebook is told it', () => {
   assert.strictEqual(s({ status: 'in-progress' }, 100, { activity: 'Completed' }), null);
 });
 
+test('the class list stops at its limit, even inside one page', async () => {
+  const page = { members: Array.from({ length: 50 }, (_, i) => ({ user_id: `u${i}`, roles: ['Learner'] })) };
+  let calls = 0;
+  const svc = lti.services({ http: { json: async (url, o) => { calls++; return url === 'https://t' ? { data: { access_token: 'x', expires_in: 3600 }, headers: {} } : { data: page, headers: { link: '<https://m/2>; rel="next"' } }; } }, getKey: async () => key });
+  const r = await svc.members({ id: 'p', clientId: 'c', tokenUrl: 'https://t' }, 'https://m/1', { limit: 30 });
+  assert.deepStrictEqual([r.members.length, r.complete], [30, false]);
+  const pinned = await svc.members({ id: 'p', clientId: 'c', tokenUrl: 'https://t' }, 'https://m/1', { limit: 5000 });
+  assert.ok(pinned.members.length <= 50 * 20, 'and the pages are counted');
+  const away = lti.services({ http: { json: async url => (url === 'https://t' ? { data: { access_token: 'x' }, headers: {} } : { data: page, headers: { link: '<https://evil.test/2>; rel="next"' } }) }, getKey: async () => key });
+  assert.deepStrictEqual((await away.members({ id: 'p', clientId: 'c', tokenUrl: 'https://t' }, 'https://m/1')).complete, false, 'another host is never followed');
+});
+
 test('names, with what the platform gives', () => {
   assert.deepStrictEqual(nameFor({ sub: 's', given: 'Alex', family: 'Adams' }, 'student'), { firstName: 'Alex', lastName: 'Adams', named: true });
   assert.deepStrictEqual(nameFor({ sub: 's', name: 'Ana María López' }, 'student'), { firstName: 'Ana María', lastName: 'López', named: true });
@@ -175,10 +189,13 @@ test('names, with what the platform gives', () => {
   assert.match(`${none.firstName} ${none.lastName}`, /^Teacher #[0-9a-f]{4}$/);
 });
 
-test('ids come from the platform and the person, so the same launch makes the same account', () => {
-  assert.strictEqual(accountId('p', 'u', 'student'), accountId('p', 'u', 'student'));
-  assert.notStrictEqual(accountId('p', 'u', 'student'), accountId('p', 'u', 'teacher'), 'a student account and a teacher account are two');
-  assert.notStrictEqual(accountId('p', 'u', 'student'), accountId('q', 'u', 'student'), 'another platform’s user 1 is another person');
-  assert.notStrictEqual(platformId('https://a', 'bc'), platformId('https://ab', 'c'), 'parts can’t run into each other');
-  assert.match(classIdFor('x'), /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+test('ids come from a secret and the person, so the same launch makes the same account', () => {
+  const a = secretId('s1', 'lti-user', 'u', 'student');
+  assert.strictEqual(a, secretId('s1', 'lti-user', 'u', 'student'));
+  assert.notStrictEqual(a, secretId('s1', 'lti-user', 'u', 'teacher'), 'a student account and a teacher account are two');
+  assert.notStrictEqual(a, secretId('s2', 'lti-user', 'u', 'student'), 'another connection’s user 1 is another person, and neither can be worked out');
+  assert.notStrictEqual(secretId('s', 'k', 'a', 'bc'), secretId('s', 'k', 'ab', 'c'), 'parts can’t run into each other');
+  assert.match(a, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.notStrictEqual(deploymentKey('p', 'd'), contextKey('p', 'd', ''));
+  assert.notStrictEqual(linkKey('p', 'd', 'c1', 'l'), linkKey('p', 'd', 'c', '1l'));
 });

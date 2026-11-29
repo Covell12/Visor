@@ -51,9 +51,10 @@
     },
     // A platform (or an app's client ID) nobody has registered
     unknown() {
-      show(...head('Visor isn’t connected here yet'), el('p', { class: 'lti-lead' }, 'Your school’s Visor facilitator needs to add this connection under Your School, then LMS.'),
-        el('p', { class: 'muted small' }, 'If they already did, check that the client ID they entered is this one:'),
-        el('div', { class: 'lti-facts' }, el('div', {}, el('span', { class: 'muted small' }, 'Client ID'), el('code', {}, d.clientId || '(not sent)')), el('div', {}, el('span', { class: 'muted small' }, 'Issuer'), el('code', {}, d.issuer || '(not sent)'))));
+      const fact = (label, sent, saved) => el('div', {}, el('span', { class: 'muted small' }, label), el('code', {}, sent || '(not sent)'), saved && saved !== sent ? el('span', { class: 'small' }, 'Saved in Visor: ', el('code', {}, saved)) : null);
+      show(...head('Visor isn’t connected here yet'), el('p', { class: 'lti-lead' }, d.saved ? 'This app isn’t the one your school’s Visor facilitator saved. Ask them to check it under Your School, then LMS.' : 'Your school’s Visor facilitator needs to finish this connection under Your School, then LMS.'),
+        el('p', { class: 'muted small' }, 'What it sent:'),
+        el('div', { class: 'lti-facts' }, fact('Client ID', d.clientId, d.saved?.clientId), fact('Issuer', d.issuer, d.saved?.issuer)));
     },
     // Waiting for the school's facilitator to connect this LMS
     pending() {
