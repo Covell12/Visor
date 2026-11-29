@@ -4533,6 +4533,8 @@ app.get('/api/me/export', requireAuth, ah(async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 
 // Privacy policy and terms (linked from Google's sign-in screen, so they must stay at these URLs)
+// (On Firebase, Hosting serves this one itself)
+app.get('/about', (req, res) => res.sendFile(path.join(__dirname, 'public', 'about.html')));
 app.get('/privacy', (req, res) => res.type('html').send(legal.privacy()));
 app.get('/terms', (req, res) => res.type('html').send(legal.terms()));
 
