@@ -1126,8 +1126,11 @@ test('review 4: co-teachers who’ve all left come off, once a second answer agr
   s.lms.members = [mk('p1', 'Learner'), mk('ada', 'Instructor')];
   const sync = async () => { const r = (await api(t.data.token, '/lti/api/sync')).data; return [r.staffOut, r.staffHeld]; };
   assert.deepStrictEqual(await sync(), [0, 2], 'kept at first, and the teacher is told');
-  assert.deepStrictEqual(await sync(), [0, 2], 'a second look straight after doesn’t count');
   const rec = (await repo.listRecords('lticontext', { classId: t.data.classId }))[0];
+  await repo.updateRecord('lticontext', rec.id, x => { for (const id of Object.keys(x.staffHeld)) x.staffHeld[id] = new Date(Date.now() - 30 * 60000).toISOString(); });
+  const since = (await repo.getRecord('lticontext', rec.id)).staffHeld;
+  assert.deepStrictEqual(await sync(), [0, 2], 'a second look within the hour doesn’t count');
+  assert.deepStrictEqual((await repo.getRecord('lticontext', rec.id)).staffHeld, since, 'and doesn’t start the hour again');
   await repo.updateRecord('lticontext', rec.id, x => { for (const id of Object.keys(x.staffHeld)) x.staffHeld[id] = new Date(Date.now() - 61 * 60000).toISOString(); });
   assert.deepStrictEqual(await sync(), [2, 0], 'an hour on, it does');
   assert.deepStrictEqual((await repo.getRecord('lticontext', rec.id)).staffHeld, {});
@@ -1144,7 +1147,8 @@ test('review 4: a column that takes the students it knows isn’t called gone', 
     await c.post(`/api/write/${d.id}/submit`);
     return d.id;
   };
-  for (const name of ['k1', 'k2', 'k3', 'k4', 'k5']) await hand(name);
+  const first = await hand('k1');
+  for (const name of ['k2', 'k3', 'k4', 'k5']) await hand(name);
   s.lms.unknown = new Set(['z1', 'z2', 'z3']);
   for (const name of ['z1', 'z2', 'z3']) await hand(name);
   const state = async () => { const r = (await api((await s.teach()).data.token, '/lti/api/status')).data.scores; return [r.gone, r.sent, r.waiting, r.failed.length]; };
@@ -1152,6 +1156,13 @@ test('review 4: a column that takes the students it knows isn’t called gone', 
   // Its teacher’s page and the assignment’s page agree
   const box = (await teach.get(`/api/assignments/${s.assignmentId}/lms`)).data.lms;
   assert.deepStrictEqual([box.gone, box.sent, box.waiting, box.failed.length], [false, 5, 0, 3]);
+  // A score that couldn’t be sent, and then was taken back, isn’t still failing
+  const docs = await repo.listRecords('doc', { assignmentId: s.assignmentId }), known = docs.find(d => d.id === first);
+  s.lms.rejectScores = 1;
+  await teach.post(`/api/review/${known.id}/feedback`, { score: 4, outOf: 10, returnToStudent: true });
+  assert.deepStrictEqual(await state(), [false, 4, 0, 4]);
+  await repo.updateRecord('doc', known.id, d => { d.status = 'submitted'; d.feedback = null; });
+  assert.deepStrictEqual(await state(), [false, 5, 0, 3]);
 });
 
 test('review 3: an item from someone else’s class can be pointed at one of your own', async () => {
