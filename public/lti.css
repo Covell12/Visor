@@ -11,6 +11,7 @@ body.lti { background: #fff; padding: 18px; }
 .lti-open { display: inline-block; margin-right: 8px; }
 .lti-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .lti-actions .lti-open { margin: 0; }
+.lti-either { align-items: center; gap: 8px 16px; }
 .lti-sync { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .lti-sync p { margin: 0; flex: 1 1 220px; }
 .lti-copy { display: flex; gap: 8px; margin-bottom: 8px; }

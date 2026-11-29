@@ -128,8 +128,8 @@
       // that came from a class they don't teach
       if (d.teacher && !d.canCopy) return chooser('This assignment is from another course', 'It belongs to a class you don’t teach, so it can’t be opened or copied from here. Choose or make another for this item.');
       show(...head('This assignment is from another course'), el('p', { class: 'lti-lead' }, d.teacher ? `“${d.assignment.title}” belongs to a different class in Visor. Make a copy in this class so your students can use it.` : 'Your teacher needs to set this up for your class.'),
-        d.canCopy ? el('button', { class: 'btn btn-primary', type: 'button', onclick: async e => { e.target.disabled = true; try { await api('/lti/api/copy'); show(...head('Copied'), el('p', { class: 'lti-lead' }, `“${d.assignment.title}” is now in this class. Reload this page to open it.`)); } catch (err) { e.target.disabled = false; say(err.message, 'red'); } } }, 'Make a copy') : null,
-        d.canCopy ? el('button', { class: 'linklike', type: 'button', onclick: () => chooser('Choose another assignment', 'This item will open it instead.') }, 'Use a different assignment') : null, message());
+        d.canCopy ? el('div', { class: 'lti-actions lti-either' }, el('button', { class: 'btn btn-primary', type: 'button', onclick: async e => { e.target.disabled = true; try { await api('/lti/api/copy'); show(...head('Copied'), el('p', { class: 'lti-lead' }, `“${d.assignment.title}” is now in this class. Reload this page to open it.`)); } catch (err) { e.target.disabled = false; say(err.message, 'red'); } } }, 'Make a copy'),
+          el('button', { class: 'linklike', type: 'button', onclick: () => chooser('Choose another assignment', 'This item will open it instead.') }, 'Use a different assignment')) : null, message());
     },
     deep() { picker('Add a Visor assignment', 'Visor gives you an item to add to your course.', async (choice) => {
       const r = await api('/lti/api/deep-link', choice);
